@@ -1121,6 +1121,16 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 				converged=False
 				energy=1.e20
 
+		if ctype == 'mace':
+			from fuse205.run_mace import run_mace
+			try:
+				atoms,energy,converged = run_mace(atoms)
+				print(f"MACE energy: {energy}, converged: {converged}")
+			except:
+				converged=False
+				energy=1.e20
+				print("MACE calculation failed to converge.")
+
 		if ctype == 'mixed':	
 			
 			try:
@@ -1649,6 +1659,16 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 					except:
 						converged = False
 						energy = 1.e20
+				
+				if ctype == 'mace':
+					from fuse205.run_mace import run_mace
+					try:
+						atoms, energy, converged = run_mace(atoms)
+						print(f"MACE energy: {energy}, converged: {converged}")
+					except:
+						converged = False
+						energy = 1.e20
+						print("MACE calculation failed to converge.")
 
 				if ctype == 'mixed':
 					try:

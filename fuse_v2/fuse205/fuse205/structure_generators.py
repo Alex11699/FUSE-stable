@@ -192,6 +192,9 @@ def rank_gen_structures(o='',ranking='',path_to_structures='',assemble_spp_='',v
         if assemble_spp_ == True:
             assemble_spp(r_elements, spp_path=spp_path)
 
+        print(f"Ranking generated structures using {ranking}")
+        o.write(f"\nRanking generated structures using {ranking}")
+
         if ranking == 'gulp':
             print("Ranking generated structures using SPPs")
             o.write("\nRanking generated structures using SPPs")
@@ -201,6 +204,9 @@ def rank_gen_structures(o='',ranking='',path_to_structures='',assemble_spp_='',v
         if ranking == 'orb':
             print("Ranking generated structures using Orb")
             o.write("\nRanking generated structures using Orb")
+        if ranking == 'mace':
+            print("Ranking generated structures using mace")
+            o.write("\nRanking generated structures using mace")
         if ranking == 'mixed':
             print("Ranking generated structures using mix of calculators")
             o.write("\nRanking generated structures using mix of calculators")
@@ -234,6 +240,14 @@ def rank_gen_structures(o='',ranking='',path_to_structures='',assemble_spp_='',v
                 from fuse205.run_orb import run_orb
                 try:
                     atoms,energy,converged =run_orb(atoms)
+                except:
+                    converged = False
+                    energy = 1.e20
+
+            if ranking == 'mace':
+                from fuse205.run_mace import run_mace
+                try:
+                    atoms,energy,converged =run_mace(atoms)
                 except:
                     converged = False
                     energy = 1.e20

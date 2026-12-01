@@ -83,6 +83,10 @@ def run_calculators(atoms='',vasp_opts='',kcut='',produce_steps='',rel='',
 				elif calcs[x] == 'orb':
 					from fuse205.run_orb import run_orb
 					atoms,energy,converged = run_orb(atoms)
+					
+				elif calcs[x] == 'mace':
+					from fuse205.run_mace import run_mace
+					atoms,energy,converged = run_mace(atoms)
 
 				elif calcs[x] == 'repose':
 					try:

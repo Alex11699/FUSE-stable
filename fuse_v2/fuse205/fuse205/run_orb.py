@@ -29,8 +29,8 @@ from ase.io import Trajectory
 
 #calc=SevenNetCalculator(check)
 
-device="cpu" # or device="cuda"
-orbff = pretrained.orb_v1(device=device) # or choose another model using ORB_PRETRAINED_MODELS[model_name]()
+device="cuda" # or device="cuda"
+orbff = pretrained.orb_v2(device=device) # or choose another model using ORB_PRETRAINED_MODELS[model_name]()
 calc = ORBCalculator(orbff)
 #atoms = bulk('Cu', 'fcc', a=3.58, cubic=True)
 #
