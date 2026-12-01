@@ -35,9 +35,17 @@ cueq = (device == "cuda")
 if device == "cuda":
     print(f"cuEQ acceleration: {'enabled' if cueq else 'disabled'}")
 
-model_path_pattern = os.path.expanduser('~/mace_models/*omat*.model')
-MACE_model_paths = glob.glob(model_path_pattern)
-MACE_model_path = MACE_model_paths[0]
+# Model selection: set os.environ['MACE_MODEL'] (path to a .model file) in the input file.
+# Fallback (original behaviour): first match of ~/mace_models/*omat*.model
+MACE_model_path = os.environ.get('MACE_MODEL')
+if MACE_model_path is None:
+	MACE_model_paths = sorted(glob.glob(os.path.expanduser('~/mace_models/*omat*.model')))
+	if not MACE_model_paths:
+		raise FileNotFoundError("No MACE model found: set os.environ['MACE_MODEL'] in the input file, "
+		                        "or put an *omat*.model file in ~/mace_models/")
+	MACE_model_path = MACE_model_paths[0]
+elif not os.path.isfile(MACE_model_path):
+	raise FileNotFoundError(f"MACE_MODEL is set but the file does not exist: {MACE_model_path}")
 calc = MACECalculator(model_paths=MACE_model_path, device=device, default_dtype="float64", cueq=cueq)
 print(f"Using MACE model at: {MACE_model_path} with device={device}")
 

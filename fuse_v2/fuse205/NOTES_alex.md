@@ -86,8 +86,56 @@ Change the paths at the top to your own:
 | `GNBOSS` | `<your miniconda>/envs/gnboss` |
 | `GNBOSS_TEMP` | `<your clone>/fuse_v2/gnboss_template` |
 | `SPP_PATH` | `<your clone>/fuse_v2/SPP/` |
+| `MACE_MODEL` | path to the MACE `.model` file (uncomment the line; see below) |
 
-Check the MACE model path too, and make sure it points to a file you can read. Then set the composition and search settings for the run.
+Then go through the run settings below. The template values were tuned for IGZO, so review them for your system.
+
+### Key settings in `mlgen_mace_input.py`
+
+**System size**
+- `composition={'Ca':3,'Ti':2,'O':7}`: one formula unit. `fuse_setup_runs.sh` fills this in for you.
+- `max_atoms`: the largest cell FUSE will build during the search, at any point in it.
+- `imax_atoms`: the largest cell allowed in the *initial* population. Set it lower than `max_atoms` for big systems, to start with cheaper structures.
+
+**Structure generation (gn-boss), which builds the pool of starting structures**
+- `generate_gn_boss_structures=True`: run gn-boss at the start of a fresh run. Restarts skip this step.
+- `gn_search`: gn-boss's optimiser, one of `'tpe'` (Bayesian), `'rand'` or `'pso'`. `fuse_setup_runs.sh` makes runs of each.
+- `gn_max_step`: the number of gn-boss generation attempts. More attempts give a bigger, more diverse pool but take longer.
+- `gn_zn_range=[1]`: **which numbers of formula units gn-boss builds cells for.** `[1]` means single-formula-unit cells only. For small formula units, try e.g. `[1,2,4]`, keeping the cells under `max_atoms`.
+- `ranking='mace'` + `rank_structures='opti'`: relax every generated structure with MACE and write the energies to `reference_structures/ranking.csv`. With MACE, any non-`None` value of `rank_structures` switches ranking on. The `'opti'`/`'sing'` distinction only applies to GULP/SPP ranking.
+- `pull_spp_rank`: if `True`, the initial population is drawn **lowest-energy first** from `ranking.csv`. The name is historical, and it works with MACE ranking too. If `False` (and `pull_random=False`), structures are drawn in arbitrary file order, so the ranking above doesn't affect which ones are used.
+- `read_exisiting_structures=True` and `path_to_structures='reference_structures'`: tell FUSE to use that pool. Leave these as they are. (The misspelling in `read_exisiting_structures` is FUSE's own.)
+- `clear_previous_structures=True`: wipe any old pool before starting a fresh run. `fuse_cont_run.sh` sets this to `False` and `restart=True` for continuations.
+- `generate_structures_only=True` would generate and rank the pool, then exit. This is useful for checking the pool before committing GPU time to a search.
+
+**Search and run length**
+- `search=2`: basin hopping with reinforcement learning over move types. `1` is plain basin hopping.
+- `initial_gen`: how many structures are taken from the pool to form the initial population.
+- `iterations`: **the maximum number of structures relaxed in this job.** In the first job, the initial population counts towards it. Each continuation job gets a fresh `iterations` budget.
+- `rmax`: **the convergence criterion.** The search counts as converged once this many structures have been tried since the last new global minimum. The counter resets whenever a new minimum is found, and it carries over between continuation jobs. Restarting a converged run exits immediately.
+  - So a job ends at whichever comes first, `iterations` or convergence. If `iterations` is small compared with `rmax` (as in the template), expect to continue the run several times with `fuse_cont_run.sh` before it converges.
+- `melt_threshold`: after this many steps without an accepted move, FUSE raises the basin-hopping temperature slightly and falls back to plain basin hopping, to escape a local minimum.
+- `search_gen_bh=1`: structures per basin-hopping step. Leave this at 1, because FUSE notes known issues with larger generations.
+- Not in the template, but available: `T` (basin-hopping acceptance temperature, default 0.02) and `dist_cutoff`/`density_cutoff` (rejection limits for generated structures).
+
+**Calculator**
+- `ctype='mace'`: the energy and relaxation calculator for the search.
+- The `### chgnet inputs` block (`n_opts`, `relaxer_opts`, `opt_class`, `opt_device`) is **only used by CHGNet and is ignored with MACE.** The MACE relaxation is fixed in `fuse205/run_mace.py`: FIRE to fmax 0.1, rejecting the structure if the max force is still ≥ 0.5, then BFGS to fmax 0.05, both with a variable cell and up to 500 steps each.
+- The `params_db`, `reg_params` and `alpha` settings control the reinforcement learning. Leave them as they are.
+
+### MACE model (required)
+
+Set the model in `mlgen_mace_input.py` by uncommenting this line and giving the path to a MACE `.model` file:
+
+```python
+os.environ['MACE_MODEL']='/path/to/mace-omat-0-medium.model'
+```
+
+- Any MACE model file works: MACE-OMAT, MACE-MP-0, MatPES, or a fine-tuned model. Download the model and point at the file, because shortcut names like `"medium"` don't work here.
+- If `MACE_MODEL` isn't set, FUSE falls back to the first `~/mace_models/*omat*.model` file it finds (Alex's original setup). If neither is found, it stops with an error that explains this.
+- Energies from different models aren't comparable, so use the same model for every run in one study. Because the path is in each run's input file, you can check later which one a run used.
+- The model loads in float64 with cuEquivariance acceleration on GPU (`fuse205/run_mace.py`). If an unusual or fine-tuned model fails to load, try setting `cueq=False` there first.
+- MACE runs need a GPU node. `submit_FUSE` already requests one.
 
 ### Edit `submit_FUSE`
 
@@ -127,13 +175,27 @@ These automate the manual steps above when you're running many compositions. Run
 | `fuse_clean_dir.sh` | Clears out a failed run directory, back to the input files. It asks before deleting |
 | `fuse_analysis.sh` | Collects energies and space groups from every `global_minimum.cif` under the current directory |
 
-**Registry** (a CSV of every run: composition, method, status, Slurm ID, energy, space group, time):
+Notes on `fuse_setup_runs.sh`:
+- **It submits 6 jobs straight away:** 2 each of `tpe`, `rand` and `pso`, in `<composition>/<algo>[-n]/`. The template `mlgen_mace_input.py` and `submit_FUSE` in `source_dir` are copied in, with the composition and `gn_search` patched.
+- **The composition is given as a formula,** such as `In2Ga2ZnO7` or `Ca3Ti2O7`. It works for any elements, and the template's `composition={...}` line is rewritten to match.
+- Directories that already exist are skipped and never resubmitted. Without `--registry`, numbering always starts at 1, so a second call for the same composition does nothing. Use a registry to keep adding runs (`-3`, `-4`, ...).
+
+**Registry** (a CSV of every run: composition, method, status, Slurm ID, energy, space group, time). To start a new one, copy the empty template and pass it to `fuse_setup_runs.sh` with `--registry`. It must be an absolute path:
+
+```bash
+cp <clone>/fuse_v2/fuse205/alex-scripts/fuse_registry_template.csv ~/fuse-runs/fuse_registry.csv
+./fuse_setup_runs.sh In2Ga2ZnO7 ~/fuse-templates --registry ~/fuse-runs/fuse_registry.csv
+```
+
+Paths in the registry are relative to the folder the CSV is in, so keep the CSV at the top of your runs folder.
 
 | Script | What it does |
 |---|---|
 | `fuse_build_registry.py <root_dir> <out.csv>` | Scans the run directories and builds the registry from scratch |
 | `fuse_update_registry.py <registry.csv> <root_dir>` | Updates rows marked `running` and fills in results for completed runs |
 | `fuse_collect_structs.py <registry.csv> [root_dir]` | Gathers all `global_minimum.cif` files and renames them consistently using the registry |
+
+`fuse_build_registry.py` relies on Alex's directory layout: composition folders must be named as formulas (as `setup_runs` creates them), and runs count as "short" only if their path contains `short-run`. You'll only need it to rebuild a registry from existing runs. If you start from the template, `setup_runs` and `update_registry` keep it up to date.
 
 **One-off migration** (used to convert older, manually organised runs to the structured layout; you can ignore these):
 `fuse_rename_dirs.py`, `fuse_run_renumber.sh`, `fuse_assign_unified_labels.py`
