@@ -69,7 +69,9 @@ gn_zn_range=[1], # numbers of formula units to scan with GN-BOSS for generating 
 
 ctype='mace', 
 
-### chgnet inputs
+
+### CHGNet-only inputs (ignored when ctype='mace'; MACE relaxation settings are in fuse205/run_mace.py)
+
 n_opts=3,
 rel=None,
 relaxer_opts={
