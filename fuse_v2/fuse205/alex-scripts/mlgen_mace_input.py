@@ -9,6 +9,8 @@ os.environ['GNBOSS']='/home/m/msrbzq/APPS/miniconda3/envs/gnboss'
 os.environ['GNBOSS_TEMP']='/home/m/msrbzq/APPS/FUSE-stable/fuse_v2/gnboss_template'
 
 os.environ['SPP_PATH']='/home/m/msrbzq/APPS/FUSE-stable/fuse_v2/SPP/'
+# MACE model file for ctype/ranking='mace'. Optional: if unset, the first ~/mace_models/*omat*.model is used.
+#os.environ['MACE_MODEL']='/path/to/mace-model.model'
 
 from fuse205.all import *
 
