@@ -145,6 +145,21 @@ os.environ['MACE_MODEL']='/path/to/mace-omat-0-medium.model'
 - Check the `conda activate` line matches your env name (`FUSE_205`).
 - The account (`su007-bk-gpu`) and partition (`gpu`) are shared group settings, so leave them. Choose the GPU type with the `--gres` lines (A100 by default, L40 commented out).
 
+### Automatic continuation and walltime
+
+`submit_FUSE` requests 48 h (the Sulis `gpu` limit; 24 h on the low-priority partition) and the template uses `iterations=300`, which fits in 48 h at the ~4–9 min per relaxation seen so far. A first job does `initial_gen` (100) relaxations plus ~200 basin-hopping steps, and each continuation ~300.
+
+When FUSE finishes its `iterations` without converging (no new global minimum for `rmax`=500 structures), `submit_FUSE` sets `restart=True` and resubmits itself **in the same directory**, up to `MAX_CONT` (4, set at the top of `submit_FUSE`) times. Its state is written to `fuse_state`:
+
+| `fuse_state` | meaning | registry status |
+|---|---|---|
+| `continuing <jobid>` | next job queued/running | `running` |
+| `converged` | reached `rmax` | `converged` |
+| `limit` | stopped after `MAX_CONT` continuations, **not converged** | `complete` |
+| `failed <code>` | FUSE exited with an error; not resubmitted | `failed` |
+
+A job killed by the walltime can't resubmit itself; `fuse_update_registry.py` marks it `timeout`. From the second job on, `restart=True` is already set, so you can just `sbatch submit_FUSE` again in that directory. `fuse_update_registry.py` takes the energy from the latest job and sums `time_taken` over all jobs.
+
 ### Submit
 
 ```bash

@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --time=24:00:00
+#SBATCH --time=48:00:00
 #SBATCH --partition=gpu
 #SBATCH --job-name=FUSE
 #SBATCH --nodes=1
@@ -10,7 +10,19 @@
 ##SBATCH --gres=gpu:lovelace_l40:1
 #SBATCH --account=su007-bk-gpu
 
-# Max walltime: normal = 48h, devel = 1h
+# Max walltime: gpu = 48h (24h on the low-priority partition), devel = 1h
+
+# Automatic continuation: if FUSE finishes its `iterations` without converging (rmax),
+# this script switches the input to restart=True and resubmits itself in the same
+# directory, up to MAX_CONT times. State is written to ./fuse_state:
+#   continuing <jobid>   next job submitted
+#   converged            BH routine reached rmax
+#   limit                not converged, MAX_CONT continuations used
+#   failed <exit code>   FUSE exited with an error (no resubmission)
+# A job killed by the walltime never reaches the end of this script, so it is not
+# continued automatically; resubmit it by hand (restart=True is already set from
+# the second job on).
+MAX_CONT=4
 
 module purge  # Clears all loaded modules
 
@@ -26,10 +38,11 @@ conda activate FUSE_205
 
 # Log start time
 start_time=$(date +%s)
-echo "Python script started at: $(date)" >> job_timing.txt
+echo "Python script started at: $(date) (job ${SLURM_JOB_ID:-none})" >> job_timing.txt
 
 # Run the Python script
 python mlgen_mace_input.py
+fuse_status=$?
 
 # Log end time
 end_time=$(date +%s)
@@ -38,3 +51,35 @@ echo "Python script ended at: $(date)" >> job_timing.txt
 # Calculate and log duration
 runtime=$((end_time - start_time))
 echo "Python script runtime: $runtime seconds" >> job_timing.txt
+
+# ---------------- automatic continuation ----------------
+if [[ $fuse_status -ne 0 ]]; then
+    echo "failed $fuse_status" > fuse_state
+    echo "FUSE exited with status $fuse_status; not continuing" >> job_timing.txt
+    exit $fuse_status
+fi
+
+if grep -q "BH routine converged" output.txt 2>/dev/null; then
+    echo "converged" > fuse_state
+    echo "BH routine converged; no continuation needed" >> job_timing.txt
+    exit 0
+fi
+
+n_done=$(cat .fuse_continuations 2>/dev/null || echo 0)
+if (( n_done >= MAX_CONT )); then
+    echo "limit" > fuse_state
+    echo "Not converged, but MAX_CONT=$MAX_CONT continuations already used; stopping" >> job_timing.txt
+    exit 0
+fi
+
+sed -i -E "s/^restart=False/restart=True/; s/^clear_previous_structures=True/clear_previous_structures=False/" mlgen_mace_input.py
+if ! grep -q "^restart=True" mlgen_mace_input.py; then
+    echo "failed restart-patch" > fuse_state
+    echo "Could not set restart=True in mlgen_mace_input.py; not continuing" >> job_timing.txt
+    exit 1
+fi
+
+next_id=$(sbatch --parsable submit_FUSE) || { echo "failed sbatch" > fuse_state; exit 1; }
+echo $((n_done + 1)) > .fuse_continuations
+echo "continuing $next_id" > fuse_state
+echo "Not converged: continuation $((n_done + 1))/$MAX_CONT submitted as job $next_id" >> job_timing.txt
