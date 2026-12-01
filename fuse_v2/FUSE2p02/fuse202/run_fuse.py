@@ -10,6 +10,7 @@ from fuse202.run_gulp import *
 from fuse202.run_vasp import *
 from fuse202.run_qe import *
 from fuse202.run_chgnet import *
+from fuse202.run_mace import *
 from fuse202.run_multiple_calculators import run_calculators
 from fuse202.make_basin_move import *
 from fuse202.plot_results import *
@@ -134,8 +135,10 @@ gn_zn_range=[1,4], # numbers of formula units to scan with GN-BOSS for generatin
 rank_gn_structures='single', #if None; do not rank structures, this should only be set if pull_random = True above, if 'opti' rank with SPPs AFTER geometry optimising the, if 'sing' rank based on single point calculations with SPPs. 
 clear_previous_gn_structures=False, #if set to True, before starting the calcluation, remove any previous structures from reference structures & gn-boss generated_results.
 generate_structures_only=False, #if set to true, run the gn structure generation then exit, useful to pre-generate structures, then srtart the calculation properly with generate_gn_boss_structures = False
-ranking='mixed', # option for what to use to rank gn-boss output, can be set to either "gulp" or "chgnet"
-r_calcs=['gulp','chgnet'],
+#ranking='mixed', # option for what to use to rank gn-boss output, can be set to either "gulp" or "chgnet"
+ranking='mace',
+#r_calcs=['gulp','mace'],
+r_calcs=['mace'],
 
 #gulp options to rank spps:
 r_kwds=['opti conj conp noelectro','opti conj conp noelectro','opti conp noelectro','sing conp noelectro'], # keywords for the gulp input, 
@@ -180,16 +183,17 @@ kcut=30, # parameter for number of kpoints, higher number = more kpoints, just s
 #QE
 qe_opts='', # options for Quantum Espresso
 
-#CHGNET
+#CHGNET/MACE
 n_opts=2,
-rel=StructOptimizer(),
+#rel=StructOptimizer(),
+rel=None,
 relaxer_opts={
 'fmax':[0.1,0.05],
 'steps':[250,750]
 },
 opt_class=['FIRE','BFGSLineSearch'],
-opt_device='cpu', #Device to use for chgnet optimisation, 'cpu' or 'cuda'
-mode='relax' # set the calculation mode for chgnet, other option is 'single'
+opt_device='cuda', #Device to use for mlip optimisation, 'cpu' or 'cuda'
+mode='relax' # set the calculation mode for mlip, other option is 'single'
 ):
 	t0=time.time()
 ################################################################################
@@ -662,8 +666,8 @@ mode='relax' # set the calculation mode for chgnet, other option is 'single'
 				if assemble_spp_ == True:
 					assemble_spp(r_elements,spp_path=spp_path)
 				
-				print("Ranking structures from Gn-Boss ML model using SPPs")
-				o.write("\nRanking structures from Gn-Boss ML model using SPPs")
+				print(f"Ranking structures from Gn-Boss ML model using {ranking}")
+				o.write(f"\nRanking structures from Gn-Boss ML model using {ranking}")
 				
 				for w in range(len(r_cifs)):
 					print(str(w+1)+" of: "+str(len(r_cifs)),end='\r')
@@ -683,6 +687,16 @@ mode='relax' # set the calculation mode for chgnet, other option is 'single'
 						except:
 							converged=False
 							energy=1.e20
+
+					if ranking == 'mace':
+						try:
+							print("Attempting calc with MACE")
+							atoms,energy,converged = run_mace(atoms,n_opts=n_opts,rel=rel,relaxer_opts=relaxer_opts,opt_class=opt_class,mode=rank_gn_structures,opt_device=opt_device)
+							print(f"MACE Energy: {energy}, Converged: {converged}")
+						except:
+							converged=False
+							energy=1.e20
+							print("MACE ranking failed to converge!")
 
 					if ranking == 'mixed':
 			
@@ -1173,6 +1187,15 @@ mode='relax' # set the calculation mode for chgnet, other option is 'single'
 			except:
 				converged=False
 				energy=1.e20
+
+		if ctype == 'mace':
+			try:
+				atoms,energy,converged = run_mace(atoms,n_opts=n_opts,rel=rel,relaxer_opts=relaxer_opts,opt_class=opt_class,opt_device=opt_device,use_spglib=use_spglib,mode=mode)
+				print(f"MACE Energy: {energy}, Converged: {converged}")				
+			except:
+				converged=False
+				energy=1.e20
+				print("MACE initial population relaxation failed to converge!")
 			
 		if ctype == 'mixed':	
 			
@@ -1518,6 +1541,13 @@ mode='relax' # set the calculation mode for chgnet, other option is 'single'
 						converged=False
 						energy=1.e20
 
+				if ctype == 'mace':
+					try:
+						atoms,energy,converged = run_mace(atoms,n_opts=n_opts,rel=rel,relaxer_opts=relaxer_opts,opt_class=opt_class,opt_device=opt_device,mode=mode)
+						
+					except:
+						converged=False
+						energy=1.e20
 
 				if ctype == 'mixed':	
 					

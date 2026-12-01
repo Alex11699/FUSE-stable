@@ -12,6 +12,7 @@ from fuse202.run_gulp import *
 from fuse202.run_vasp import *
 from fuse202.run_qe import *
 from fuse202.run_chgnet import *
+from fuse202.run_mace import *
 import glob
 
 ################################################################################################
@@ -71,7 +72,9 @@ def run_calculators(atoms='',vasp_opts='',kcut='',produce_steps='',
 				elif calcs[x] == 'chgnet':
 					atoms,energy,converged = run_chgnet(atoms,n_opts=n_opts,rel=rel,relaxer_opts=relaxer_opts,opt_class=opt_class,opt_device=opt_device,mode=mode)
 					
-	
+				elif calcs[x] == 'mace':
+					atoms,energy,converged = run_mace(atoms,n_opts=n_opts,rel=rel,relaxer_opts=relaxer_opts,opt_class=opt_class,opt_device=opt_device,mode=mode)
+					
 	try:
 		if glob.glob("gulptmp*") != []:
 			if platform.system() == 'Windows':

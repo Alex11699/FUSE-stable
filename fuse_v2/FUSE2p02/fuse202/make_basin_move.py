@@ -2032,7 +2032,7 @@ def make_basin_move(current_structure,moves,bondtable,grid_spacing,exclusion,ide
 		os.remove("temp.cif")
 	except:
 		structure = None
-		continue
+	    #continue
 	# just check we've got everything
 	
 	#print("'modules'          ", structure['modules']          )
