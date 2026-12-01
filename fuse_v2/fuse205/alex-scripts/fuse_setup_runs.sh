@@ -89,7 +89,9 @@ get_rel_path() {
     local dir="$1"
     if [[ -n "$REGISTRY" ]]; then
         local registry_root
-        registry_root=$(dirname "$(realpath "$REGISTRY")")
+        # resolve the directory the registry is *listed* in, not the target of a symlinked
+        # registry file, so paths stay relative to the runs folder
+        registry_root=$(realpath "$(dirname "$REGISTRY")")
         realpath --relative-to="$registry_root" "$dir"
     else
         echo "$dir"
