@@ -42,7 +42,7 @@ for cif in found:
 
     stoich = row['stoich']
     algo   = row['algo']
-    label  = row['run_label_unified']
+    label  = row.get('run_label_unified') or row['run_label']
 
     if label == '1':
         dest_name = f'{stoich}_{algo}.cif'

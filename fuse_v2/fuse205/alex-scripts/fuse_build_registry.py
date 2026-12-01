@@ -75,7 +75,7 @@ for dirpath, dirnames, filenames in os.walk(root):
     stoich = os.path.basename(stoich_dir)
 
     # Skip if parent doesn't look like a stoichiometry
-    if not re.match(r'^In', stoich):
+    if not re.fullmatch(r'([A-Z][a-z]?\d*)+', stoich):
         continue
 
     run_type = 'short' if is_short_run(dirpath) else 'long'
