@@ -2,3 +2,5 @@
 build/
 __pycache__/
 *.pyc
+fuse_v2/SPP/
+fuse_v2/gnboss_template/
