@@ -17,11 +17,25 @@
 #
 # Output: <out_dir>/<composition>_gnpool_<gn-boss id>.cif and <out_dir>/harvest_summary.csv
 # Identical pools (repeat runs with the old fixed gn-boss seed) are de-duplicated by file name.
+# Converged runs zip their pool (reference_structures.zip) and delete the folder; those are read too.
+# Entries listed in ranking.csv but absent were deleted by FUSE when it rejected them for the
+# initial population, so they are reported as 'rejected_by_fuse' and skipped.
 # Existing files in out_dir are never overwritten.
 
-import argparse, csv, filecmp, math, os, re, shutil, sys
+import argparse, csv, io, math, os, re, sys, zipfile
 
-FORMULA = re.compile(r'^([A-Z][a-z]?\d*)+$')
+ELEMENTS = set('''H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se
+Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb
+Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu'''.split())
+TOKEN = re.compile(r'([A-Z][a-z]?)(\d*)')
+
+
+def is_formula(name):
+    """True for names like In2Ga2ZnO7: only real element symbols, at least two elements."""
+    if not re.fullmatch(r'([A-Z][a-z]?\d*)+', name):
+        return False
+    els = [el for el, _ in TOKEN.findall(name)]
+    return len(els) >= 2 and all(el in ELEMENTS for el in els) and len(set(els)) == len(els)
 
 
 def num(s):
@@ -37,7 +51,7 @@ def composition_of(run_dir, root):
     d = os.path.abspath(run_dir)
     root = os.path.abspath(root)
     while True:
-        if FORMULA.match(os.path.basename(d)):
+        if is_formula(os.path.basename(d)):
             return os.path.basename(d)
         if d == root or os.path.dirname(d) == d:
             return None
@@ -57,43 +71,73 @@ def main():
 
     out_abs = os.path.abspath(a.out_dir)
     cands = {}            # (comp, file) -> dict
-    skipped = {'unphysical': 0, 'failed': 0, 'missing': 0, 'no_comp': 0}
-    pools = 0
+    skipped = {'unphysical': 0, 'failed': 0, 'rejected_by_fuse': 0}
+    no_comp = []
+    pools = {'folder': 0, 'zip': 0}
+
+    def add(comp, f, e, reader, src):
+        key = (comp, f)
+        c = cands.get(key)
+        if c is None:
+            cands[key] = {'comp': comp, 'file': f, 'energy': e, 'read': reader, 'src': src, 'n_sources': 1}
+        else:
+            c['n_sources'] += 1
+            if e < c['energy']:
+                c['energy'], c['read'], c['src'] = e, reader, src
+
+    def read_pool(rows, exists, reader, src_of, comp):
+        for row in rows:
+            e = num(row.get('energy'))
+            f = row.get('file', '')
+            if e is None or e >= 1e19:
+                skipped['failed'] += 1
+                continue
+            if e < a.floor:
+                skipped['unphysical'] += 1
+                continue
+            if not f.endswith('.cif') or f in ('temp.cif', 'gnboss_temp.cif'):
+                continue
+            if not exists(f):
+                skipped['rejected_by_fuse'] += 1
+                continue
+            add(comp, f, e, reader(f), src_of(f))
 
     for dirpath, dirnames, filenames in os.walk(a.root):
         if os.path.abspath(dirpath).startswith(out_abs):
             dirnames[:] = []
             continue
-        if os.path.basename(dirpath) != 'reference_structures' or 'ranking.csv' not in filenames:
-            continue
-        run_dir = os.path.dirname(dirpath)
-        comp = composition_of(run_dir, a.root)
-        if comp is None:
-            skipped['no_comp'] += 1
-            continue
-        pools += 1
-        with open(os.path.join(dirpath, 'ranking.csv')) as fh:
-            for row in csv.DictReader(fh):
-                e = num(row.get('energy'))
-                f = row.get('file', '')
-                if e is None or e >= 1e19:
-                    skipped['failed'] += 1
-                    continue
-                if e < a.floor:
-                    skipped['unphysical'] += 1
-                    continue
-                src = os.path.join(dirpath, f)
-                if not f.endswith('.cif') or f in ('temp.cif', 'gnboss_temp.cif') or not os.path.isfile(src):
-                    skipped['missing'] += 1
-                    continue
-                key = (comp, f)
-                c = cands.get(key)
-                if c is None:
-                    cands[key] = {'comp': comp, 'file': f, 'energy': e, 'src': src, 'n_sources': 1}
-                else:
-                    c['n_sources'] += 1
-                    if e < c['energy']:
-                        c['energy'], c['src'] = e, src
+        here = os.path.basename(dirpath)
+        # 1) unzipped pool folder
+        if here == 'reference_structures' and 'ranking.csv' in filenames:
+            comp = composition_of(os.path.dirname(dirpath), a.root)
+            if comp is None:
+                no_comp.append(dirpath); continue
+            pools['folder'] += 1
+            with open(os.path.join(dirpath, 'ranking.csv')) as fh:
+                read_pool(csv.DictReader(fh),
+                          exists=lambda f, d=dirpath: os.path.isfile(os.path.join(d, f)),
+                          reader=lambda f, d=dirpath: (lambda: open(os.path.join(d, f), 'rb').read()),
+                          src_of=lambda f, d=dirpath: os.path.join(d, f), comp=comp)
+        # 2) zipped pool of a converged run (folder deleted by FUSE)
+        if 'reference_structures.zip' in filenames and not os.path.isfile(
+                os.path.join(dirpath, 'reference_structures', 'ranking.csv')):
+            zpath = os.path.join(dirpath, 'reference_structures.zip')
+            try:
+                z = zipfile.ZipFile(zpath)
+                names = set(z.namelist())
+            except zipfile.BadZipFile:
+                print(f"WARNING: unreadable zip {zpath}"); continue
+            if 'ranking.csv' not in names:
+                continue
+            comp = composition_of(dirpath, a.root)
+            if comp is None:
+                no_comp.append(zpath); continue
+            pools['zip'] += 1
+            rows = csv.DictReader(io.TextIOWrapper(z.open('ranking.csv'), encoding='utf-8'))
+            read_pool(list(rows),
+                      exists=lambda f, n=names: f in n,
+                      reader=lambda f, zp=zpath: (lambda: zipfile.ZipFile(zp).read(f)),
+                      src_of=lambda f, zp=zpath: f"{zp}:{f}", comp=comp)
 
     # best FUSE result per composition from the registry
     fuse_best = {}
@@ -112,7 +156,10 @@ def main():
     rows = []
     if not a.dry_run:
         os.makedirs(a.out_dir, exist_ok=True)
-    print(f"{pools} pools read; skipped entries: {skipped}")
+    print(f"pools read: {pools['folder']} folders + {pools['zip']} zips (converged runs); skipped entries: {skipped}")
+    if no_comp:
+        print(f"WARNING: {len(no_comp)} pools skipped, no composition-named folder above them, e.g.:")
+        for x in no_comp[:5]: print("   ", x)
     print(f"{'composition':16s} {'unique':>6s} {'kept':>5s} {'pool best':>10s} {'FUSE best':>10s} {'pool-FUSE':>10s}")
     for comp in sorted(by_comp):
         lst = sorted(by_comp[comp], key=lambda c: c['energy'])
@@ -129,10 +176,12 @@ def main():
             dest = os.path.join(a.out_dir, out_name)
             status = 'dry-run'
             if not a.dry_run:
+                data = c['read']()
                 if os.path.exists(dest):
-                    status = 'exists-identical' if filecmp.cmp(dest, c['src'], shallow=False) else 'exists-DIFFERENT-not-copied'
+                    status = 'exists-identical' if open(dest, 'rb').read() == data else 'exists-DIFFERENT-not-copied'
                 else:
-                    shutil.copy2(c['src'], dest)
+                    with open(dest, 'wb') as fh:
+                        fh.write(data)
                     status = 'copied'
             rows.append({'composition': comp, 'rank': rank, 'energy_ev_per_atom': f"{c['energy']:.6f}",
                          'above_pool_best_ev': f"{c['energy'] - best:.6f}",
