@@ -1,8 +1,18 @@
 #!/bin/bash
 # fuse_setup_runs.sh - Set up and submit FUSE runs for a given composition
-# Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>]
+# Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>] [--algos "<list>"]
 # Example: ./fuse_setup_runs.sh In6Ga2ZnO13
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --short --registry /abs/path/to/fuse_registry.csv
+#          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --algos "tperank nopool"
+#
+# Run types ("algos"), 2 runs of each are submitted:
+#   tpe       gn-boss pool from Bayesian optimisation, pool drawn in file order
+#   rand      gn-boss pool from random search, pool drawn in file order
+#   tperank   as tpe, but the initial population is drawn lowest-MACE-energy first (pull_spp_rank=True)
+#   randrank  as rand, ranked draw
+#   nopool    no gn-boss; FUSE builds the whole initial population itself
+#             (this is what the old 'pso' runs actually did: gn-boss's PSO mode crashes)
+# Default: "tpe rand nopool"
 set -e
 
 # --- Args ---
@@ -10,13 +20,23 @@ COMP="${1:?Usage: $0 <composition> [source_dir] [--short] [--registry <path>]}"
 SOURCE_DIR="${2:-$PWD}"
 RUN_TYPE="long"
 REGISTRY=""
+ALGOS="tpe rand nopool"
 
 shift 2 2>/dev/null || shift $# 2>/dev/null
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --short)    RUN_TYPE="short"; shift ;;
         --registry) REGISTRY="$2";   shift 2 ;;
+        --algos)    ALGOS="$2";      shift 2 ;;
         *)          echo "Unknown argument: $1"; exit 1 ;;
+    esac
+done
+
+for a in $ALGOS; do
+    case "$a" in
+        tpe|rand|tperank|randrank|nopool) ;;
+        pso) echo "Error: 'pso' is not supported (gn-boss's PSO mode crashes, giving an empty pool). Use 'nopool' for the equivalent run."; exit 1 ;;
+        *)   echo "Error: unknown algo '$a' (choose from: tpe rand tperank randrank nopool)"; exit 1 ;;
     esac
 done
 
@@ -108,7 +128,7 @@ declare -A SECONDARY_DIR
 declare -A PRIMARY_LABEL
 declare -A SECONDARY_LABEL
 
-for algo in tpe rand pso; do
+for algo in $ALGOS; do
     next=$(get_next_run "$algo" "$RUN_TYPE")
     second=$(( next + 1 ))
 
@@ -133,7 +153,7 @@ done
 # Only directories created in this invocation are patched and submitted;
 # existing ones are left untouched (never re-submitted).
 declare -A NEW_DIR
-for algo in tpe rand pso; do
+for algo in $ALGOS; do
     for dir in "${PRIMARY_DIR[$algo]}" "${SECONDARY_DIR[$algo]}"; do
         if [[ -d "$COMP/$dir" ]]; then
             echo "  WARNING: $COMP/$dir already exists — skipping (will not be submitted)"
@@ -145,17 +165,30 @@ for algo in tpe rand pso; do
         cp "$COMP/submit_FUSE" "$COMP/$dir/"
     done
 done
-echo "Created subdirectories: $(for a in tpe rand pso; do echo -n "${PRIMARY_DIR[$a]} ${SECONDARY_DIR[$a]} "; done)"
+echo "Created subdirectories: $(for a in $ALGOS; do echo -n "${PRIMARY_DIR[$a]} ${SECONDARY_DIR[$a]} "; done)"
 
 # --- Patch gn_search and submit ---
-for algo in tpe rand pso; do
+for algo in $ALGOS; do
     primary="${PRIMARY_DIR[$algo]}"
     secondary="${SECONDARY_DIR[$algo]}"
 
     for dir in "$primary" "$secondary"; do
         [[ -z "${NEW_DIR[$dir]}" ]] && continue
-        sed -i "s/gn_search='[^']*'/gn_search='${algo}'/" "$COMP/$dir/mlgen_mace_input.py"
-        echo "  $dir: patched gn_search='${algo}'"
+        f="$COMP/$dir/mlgen_mace_input.py"
+        case "$algo" in
+            nopool)
+                sed -i "s/^generate_gn_boss_structures=[A-Za-z]*/generate_gn_boss_structures=False/" "$f"
+                grep -q "^generate_gn_boss_structures=False" "$f" || { echo "Error: could not set generate_gn_boss_structures=False in $f"; exit 1; }
+                echo "  $dir: patched generate_gn_boss_structures=False (no pool)" ;;
+            *)
+                search="${algo%rank}"
+                ranked=False; [[ "$algo" == *rank ]] && ranked=True
+                sed -i "s/gn_search='[^']*'/gn_search='${search}'/" "$f"
+                sed -i "s/^generate_gn_boss_structures=[A-Za-z]*/generate_gn_boss_structures=True/" "$f"
+                sed -i "s/^pull_spp_rank=[A-Za-z]*/pull_spp_rank=${ranked}/" "$f"
+                grep -q "^pull_spp_rank=${ranked}" "$f" || { echo "Error: could not set pull_spp_rank in $f"; exit 1; }
+                echo "  $dir: patched gn_search='${search}', pull_spp_rank=${ranked}" ;;
+        esac
     done
 
     for dir in "$primary" "$secondary"; do

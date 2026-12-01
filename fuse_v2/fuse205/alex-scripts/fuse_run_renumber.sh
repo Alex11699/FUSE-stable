@@ -13,10 +13,10 @@ import os, re, sys
 working = sys.argv[1]
 master  = sys.argv[2]
 
-ALGOS = ('pso', 'rand', 'tpe')
+ALGOS = ('pso', 'rand', 'tpe', 'tperank', 'randrank', 'nopool')
 
 def parse_dir(name):
-    m = re.match(r'^(pso|rand|tpe)(?:-(\d+))?$', name)
+    m = re.match(r'^(pso|rand|tpe|tperank|randrank|nopool)(?:-(\d+))?$', name)
     if not m:
         return None
     return m.group(1), int(m.group(2) or 1)
