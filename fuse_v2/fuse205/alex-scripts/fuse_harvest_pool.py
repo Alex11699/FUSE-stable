@@ -16,6 +16,10 @@
 #   --dry-run      report only, copy nothing
 #
 # Output: <out_dir>/<composition>_gnpool_<gn-boss id>.cif and <out_dir>/harvest_summary.csv
+# (the gn-boss id's decimal point is written as 'p', e.g. _32_0p241155_254_4520, so names contain no extra dots)
+#
+# Pool structures from older FUSE runs may not be fully relaxed (the ranking relaxation stops after
+# 500 steps either way), so re-relax them, e.g. with ML_runner.py, before using their energies.
 # Identical pools (repeat runs with the old fixed gn-boss seed) are de-duplicated by file name.
 # Converged runs zip their pool (reference_structures.zip) and delete the folder; those are read too.
 # Entries listed in ranking.csv but absent were deleted by FUSE when it rejected them for the
@@ -172,6 +176,7 @@ def main():
         for rank, c in enumerate(keep, 1):
             stem = os.path.splitext(c['file'])[0]
             stem = re.sub(r'^gnboss_[A-Za-z0-9]+_', '', stem)       # drop gn-boss's own formula prefix
+            stem = stem.replace('.', 'p')                             # no dots: tools that split names on '.' collide
             out_name = f"{comp}_gnpool_{stem}.cif"
             dest = os.path.join(a.out_dir, out_name)
             status = 'dry-run'
