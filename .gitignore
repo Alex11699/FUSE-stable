@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 fuse_v2/SPP/
 fuse_v2/gnboss_template/
+fuse_v2/bondtable.npz
