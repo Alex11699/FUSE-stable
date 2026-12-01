@@ -24,9 +24,13 @@ done
 parse_comp() {
     echo "$1" | python3 -c "
 import re, sys
-m = re.findall(r'([A-Z][a-z]?)(\d*)', sys.stdin.read())
-d = {el: (int(n) if n else 1) for el, n in m if el}
-print(\"{'In':%d,'Ga':%d,'Zn':%d,'O':%d}\" % (d['In'],d['Ga'],d['Zn'],d['O']))
+f = sys.stdin.read().strip()
+if not re.fullmatch(r'([A-Z][a-z]?\d*)+', f):
+    sys.exit('Error: composition must be a formula like In2Ga2ZnO7 or Ca3Ti2O7, got: ' + f)
+d = {}
+for el, n in re.findall(r'([A-Z][a-z]?)(\d*)', f):
+    d[el] = d.get(el, 0) + (int(n) if n else 1)
+print('{' + ','.join(\"'%s':%d\" % (el, n) for el, n in d.items()) + '}')
 "
 }
 
@@ -51,7 +55,7 @@ with open(registry) as f:
     for row in csv.DictReader(f):
         if row['stoich'] != comp or row['algo'] != algo or row['type'] != run_type:
             continue
-        label = row['run_label_unified']
+        label = row.get('run_label_unified') or row['run_label']
         n = int(re.sub(r's', '', label))
         if n > max_n:
             max_n = n
@@ -89,8 +93,10 @@ if [[ ! -d "$COMP" ]]; then
     cp "$SOURCE_DIR/mlgen_mace_input.py" "$COMP/"
     cp "$SOURCE_DIR/submit_FUSE" "$COMP/"
     COMP_DICT=$(parse_comp "$COMP")
-    sed -i "s/composition={'In':[0-9]*,'Ga':[0-9]*,'Zn':[0-9]*,'O':[0-9]*}/composition=${COMP_DICT}/g" \
-        "$COMP/mlgen_mace_input.py"
+    if ! grep -q "^composition={[^}]*}" "$COMP/mlgen_mace_input.py"; then
+        echo "Error: no 'composition={...}' line found in mlgen_mace_input.py"; exit 1
+    fi
+    sed -i "s/^composition={[^}]*}/composition=${COMP_DICT}/" "$COMP/mlgen_mace_input.py"
     echo "Patched composition: ${COMP_DICT}"
 else
     echo "Directory $COMP already exists — skipping composition setup"
@@ -124,13 +130,17 @@ for algo in tpe rand pso; do
 done
 
 # --- Create algorithm subdirectories and copy files ---
+# Only directories created in this invocation are patched and submitted;
+# existing ones are left untouched (never re-submitted).
+declare -A NEW_DIR
 for algo in tpe rand pso; do
     for dir in "${PRIMARY_DIR[$algo]}" "${SECONDARY_DIR[$algo]}"; do
         if [[ -d "$COMP/$dir" ]]; then
-            echo "  WARNING: $COMP/$dir already exists — skipping"
+            echo "  WARNING: $COMP/$dir already exists — skipping (will not be submitted)"
             continue
         fi
         mkdir -p "$COMP/$dir"
+        NEW_DIR[$dir]=1
         cp "$COMP/mlgen_mace_input.py" "$COMP/$dir/"
         cp "$COMP/submit_FUSE" "$COMP/$dir/"
     done
@@ -142,12 +152,14 @@ for algo in tpe rand pso; do
     primary="${PRIMARY_DIR[$algo]}"
     secondary="${SECONDARY_DIR[$algo]}"
 
-    sed -i "s/gn_search='[^']*'/gn_search='${algo}'/" "$COMP/$primary/mlgen_mace_input.py"
-    echo "  $primary: patched gn_search='${algo}'"
-    cp "$COMP/$primary/mlgen_mace_input.py" "$COMP/$secondary/"
-    echo "  $secondary: copied from $primary"
+    for dir in "$primary" "$secondary"; do
+        [[ -z "${NEW_DIR[$dir]}" ]] && continue
+        sed -i "s/gn_search='[^']*'/gn_search='${algo}'/" "$COMP/$dir/mlgen_mace_input.py"
+        echo "  $dir: patched gn_search='${algo}'"
+    done
 
     for dir in "$primary" "$secondary"; do
+        [[ -z "${NEW_DIR[$dir]}" ]] && continue
         job_id=$(cd "$COMP/$dir" && sbatch submit_FUSE | awk '{print $NF}')
         echo "  $dir: submitted job $job_id"
 
