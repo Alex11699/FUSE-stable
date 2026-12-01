@@ -121,6 +121,7 @@ fixed_ap='', #allow the user to specify the ap value in the input file, e.g. out
 output_graph_at_end=True, # use matplot lib to create a plot of the csp run at the end?
 revert_atoms=None, # whether or not to revert back to the starting structure, or continue with the structure "as relaxed" after each step, set to False to continue with structures
 pull_random=False, # if set to True, when using pre-built structure pull them in a random order
+rank_energy_floor=-15.0, # eV/atom. Ranking results below this (or non-finite) are treated as failed relaxations: energy set to 1e20 in ranking.csv and never pulled
 pull_spp_rank=True, # if True, pull pre-built structures as ranked by spp potentials. BEWARE! you need to first run a script to rank all pre-generated structures & produce one or more csv files containing file names and corresponding energies
 use_spglib=True, # if True, everytime an atoms object is generated, tidy up the structure with spglib before the modules are extracted 
 zip_on_converge=True, # If True, once the BH routine converges, move all of the structure files to a .zip archive along with gn-boss output (if present)
@@ -137,6 +138,7 @@ generate_gn_boss_structures=False, # if set to true, when FUSE is firt launched,
 gn_boss_command="", # For my machine, I've setup gn-boss in a seperate python environment, this is the command for that version of python
 gn_search='tpe', # 'rand' random search, 'tpe' baysian opt, 'pso' particle swarm
 gn_max_step=500, # number of generation attempts for gn-boss
+gn_rand_seed=-1, # gn-boss random seed. -1 (default): FUSE picks a new random seed for each run and logs it in output.txt, so repeat runs get independent pools. Set an integer to reproduce a pool.
 gn_template_path=os.environ['GNBOSS_TEMP'], #path to template files for using gn-boss 
 gn_zn_range=[1,4], # numbers of formula units to scan with GN-BOSS for generating structures
 rank_structures='single', #if None; do not rank structures, this should only be set if pull_random = True above, if 'opti' rank with SPPs AFTER geometry optimising the, if 'sing' rank based on single point calculations with SPPs.
@@ -579,7 +581,7 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 		# starting here, go through and run structure generators to generate prebuilt structures, incorporating the choice of which method
 		if len(generator) >= 1:
 			run_generators(o=o,generator=generator,generate_gn_boss_structures=generate_gn_boss_structures,clear_previous_structures=clear_previous_structures,
-					   gn_boss_command=gn_boss_command,gn_search=gn_search,gn_max_step=gn_max_step,gn_template_path=gn_template_path,gn_zn_range=gn_zn_range,
+					   gn_boss_command=gn_boss_command,gn_search=gn_search,gn_max_step=gn_max_step,gn_rand_seed=gn_rand_seed,gn_template_path=gn_template_path,gn_zn_range=gn_zn_range,
 					   path_to_structures=path_to_structures,composition=composition,max_atoms=max_atoms,generate_airss_structures=generate_airss_structures,
 					   airss_form_units=airss_form_units,airss_num_structures=airss_num_structures,repose_seed=repose_seed,repose_command=repose_command,repose_devmax=repose_devmax)
 
@@ -588,7 +590,7 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 				rank_gen_structures(o=o,ranking=ranking,path_to_structures=path_to_structures,assemble_spp_=assemble_spp_,vasp_opts=vasp_opts,kcut=kcut,
 						produce_steps=None,shel=shel,use_spglib=use_spglib,r_kwds=r_kwds,r_gulp_opts=r_gulp_opts,r_lib=r_lib,r_calcs=r_calcs,dist_cutoff=dist_cutoff,
 						qe_opts=qe_opts,gulp_command=gulp_command,gulp_timeout=gulp_timeout,n_opts=n_opts,relaxer_opts=relaxer_opts,opt_class=opt_class,
-						opt_device=opt_device,spp_path=spp_path,rank_structures=rank_structures,rel=rel,repose_seed=repose_seed,repose_command=repose_command,repose_devmax=repose_devmax)
+						opt_device=opt_device,spp_path=spp_path,rank_structures=rank_structures,rank_energy_floor=rank_energy_floor,rel=rel,repose_seed=repose_seed,repose_command=repose_command,repose_devmax=repose_devmax)
 
 		t2=datetime.datetime.now()
 		if generate_structures_only == True:
@@ -730,6 +732,8 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 							spp_ranks['energy'].append(temp_dat_2['energy'][j])
 					
 					spp_dat=pandas.DataFrame.from_dict(spp_ranks).sort_values(['energy'],axis=0,ascending=True)
+					# drop failed/unphysical ranking results (written as 1e20 by rank_gen_structures)
+					spp_dat=spp_dat[spp_dat['energy'] < 1.e19]
 					spp_dat2=spp_dat.to_dict(orient='list')
 					cifs=spp_dat2['file']					
 	

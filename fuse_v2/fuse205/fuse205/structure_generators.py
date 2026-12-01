@@ -13,7 +13,7 @@ from fuse205.assemble_spp import *
 
 homedir=os.getcwd()
 
-def run_generators(o='',generator='',generate_gn_boss_structures='',clear_previous_structures='',gn_boss_command='',gn_search='',gn_max_step='',
+def run_generators(o='',generator='',generate_gn_boss_structures='',clear_previous_structures='',gn_boss_command='',gn_search='',gn_max_step='',gn_rand_seed=-1,
                    gn_template_path='',composition='',gn_zn_range='',path_to_structures='',max_atoms='',generate_airss_structures='',
                    airss_form_units='',airss_num_structures='',repose_seed='',repose_command='',repose_devmax=''):
 
@@ -52,6 +52,15 @@ def run_generators(o='',generator='',generate_gn_boss_structures='',clear_previo
 
                 os.chdir("chemical_compositions")
                 template = open("template.in", 'r').readlines()
+
+                # gn-boss random seed: -1 -> pick a fresh one per run (and log it) so repeat runs get independent pools
+                if gn_rand_seed is None or int(gn_rand_seed) == -1:
+                    import random as _random
+                    seed_used = _random.SystemRandom().randint(1, 2**31 - 1)
+                else:
+                    seed_used = int(gn_rand_seed)
+                print("gn-boss random seed: " + str(seed_used))
+                o.write("\ngn-boss random seed: " + str(seed_used) + "\n")
                 run_files = []
                 # for each value of Z build the input file
                 for z in range(gn_zn_range[0], gn_zn_range[-1] + 1):
@@ -69,6 +78,9 @@ def run_generators(o='',generator='',generate_gn_boss_structures='',clear_previo
 
                     run_file[35] = "algorithm = " + gn_search + "\n"
                     run_file[39] = "max_step = " + str(gn_max_step) + "\n"
+                    for k, line in enumerate(run_file):
+                        if line.strip().startswith("rand_seed"):
+                            run_file[k] = "rand_seed = " + str(seed_used) + "\n"
 
                     run_file2 = open("gnoa-input_" + str(z) + ".in", 'w')
                     for w in run_file:
@@ -102,7 +114,7 @@ def run_generators(o='',generator='',generate_gn_boss_structures='',clear_previo
                             # sys.exit()
                             to_copy = glob.glob("*.cif")
                             for v in to_copy:
-                                if v != 'temp.cif':
+                                if v not in ('temp.cif', 'gnboss_temp.cif'):  # temp.cif is gn-boss's last, rejected attempt
                                     shutil.copy(v, "../../../../" + path_to_structures + "/.")
                             os.chdir("../../")
 
@@ -161,7 +173,7 @@ def run_generators(o='',generator='',generate_gn_boss_structures='',clear_previo
 def rank_gen_structures(o='',ranking='',path_to_structures='',assemble_spp_='',vasp_opts='',kcut='',produce_steps='',shel='',spp_path='',
                         use_spglib='',r_kwds='',r_gulp_opts='',r_lib='',r_calcs='',dist_cutoff='',qe_opts='',rank_structures='',
 			 			gulp_command='',gulp_timeout='',n_opts='',rel='',relaxer_opts='',opt_class='',opt_device='',mode='',repose_seed='',repose_command='',
-			 			repose_devmax=''):
+			 			repose_devmax='',rank_energy_floor=-15.0):
 
     try:
         os.mkdir(path_to_structures)
@@ -311,6 +323,16 @@ def rank_gen_structures(o='',ranking='',path_to_structures='',assemble_spp_='',v
          		
 
             energy = energy / len(atoms)
+            # sanity check: exploded / failed relaxations go to the bottom and are never pulled
+            try:
+                if not (float(energy) == float(energy)) or abs(float(energy)) == float('inf') or float(energy) < rank_energy_floor:
+                    print("\nranking: " + r_cifs[w] + " energy " + str(energy) + " eV/atom is unphysical, marked as failed")
+                    o.write("\nranking: " + r_cifs[w] + " energy " + str(energy) + " eV/atom is unphysical, marked as failed")
+                    energy = 1.e20
+                    converged = False
+            except (TypeError, ValueError):
+                energy = 1.e20
+                converged = False
 
             r_results['file'].append(r_cifs[w])
             r_results['energy'].append(energy)
@@ -322,10 +344,11 @@ def rank_gen_structures(o='',ranking='',path_to_structures='',assemble_spp_='',v
         dat = pandas.DataFrame.from_dict(r_results).sort_values(['energy'], axis=0, ascending=True)
         dat2 = dat.to_dict(orient='list')
         # print(dat2.keys())
-        table = {'file': [], 'energy': []}
+        table = {'file': [], 'energy': [], 'converged': []}
         for j in range(len(dat2[list(dat2.keys())[0]])):
             table['file'].append(dat2['file'][j])
             table['energy'].append(dat2['energy'][j])
+            table['converged'].append(dat2['converged'][j])
 
         dat3 = pandas.DataFrame.from_dict(table)
         dat3.to_csv("ranking.csv", index=None)
