@@ -98,12 +98,14 @@ Then go through the run settings below. The template values were tuned for IGZO,
 - `imax_atoms`: the largest cell allowed in the *initial* population. Set it lower than `max_atoms` for big systems, to start with cheaper structures.
 
 **Structure generation (gn-boss), which builds the pool of starting structures**
-- `generate_gn_boss_structures=True`: run gn-boss at the start of a fresh run. Restarts skip this step.
-- `gn_search`: gn-boss's optimiser, one of `'tpe'` (Bayesian), `'rand'` or `'pso'`. `fuse_setup_runs.sh` makes runs of each.
+- `generate_gn_boss_structures=True`: run gn-boss at the start of a fresh run. Restarts skip this step. With `False`, there is no pool and FUSE builds the whole initial population itself.
+- `gn_search`: gn-boss's optimiser, `'tpe'` (Bayesian) or `'rand'`. **Don't use `'pso'`:** gn-boss's PSO mode crashes immediately, FUSE carries on with an empty pool, and the run is really a no-pool run. Older runs labelled `pso` are no-pool runs.
+- `gn_rand_seed` (not in the template; default `-1`): gn-boss's random seed. With `-1`, FUSE picks a new seed for each run and records it in `output.txt` (`gn-boss random seed: …`), so repeat runs get independent pools. Set an integer to reproduce a pool exactly. (Before this was added, every run used gn-boss's fixed seed of 100, so repeat runs had identical pools.)
 - `gn_max_step`: the number of gn-boss generation attempts. More attempts give a bigger, more diverse pool but take longer.
 - `gn_zn_range=[1]`: **which numbers of formula units gn-boss builds cells for.** `[1]` means single-formula-unit cells only. For small formula units, try e.g. `[1,2,4]`, keeping the cells under `max_atoms`.
-- `ranking='mace'` + `rank_structures='opti'`: relax every generated structure with MACE and write the energies to `reference_structures/ranking.csv`. With MACE, any non-`None` value of `rank_structures` switches ranking on. The `'opti'`/`'sing'` distinction only applies to GULP/SPP ranking.
-- `pull_spp_rank`: if `True`, the initial population is drawn **lowest-energy first** from `ranking.csv`. The name is historical, and it works with MACE ranking too. If `False` (and `pull_random=False`), structures are drawn in arbitrary file order, so the ranking above doesn't affect which ones are used.
+- `ranking='mace'` + `rank_structures='opti'`: relax every generated structure with MACE and write the energies to `reference_structures/ranking.csv`. With MACE, any non-`None` value of `rank_structures` switches ranking on. The `'opti'`/`'sing'` distinction only applies to GULP/SPP ranking. `ranking.csv` also records whether each relaxation converged.
+- `rank_energy_floor` (not in the template; default `-15.0` eV/atom): ranking results below this, or non-finite, are treated as exploded relaxations. They are given an energy of `1e20`, logged in `output.txt`, and never pulled into the population.
+- `pull_spp_rank`: if `True`, the initial population is drawn **lowest-energy first** from `ranking.csv`. The name is historical, and it works with MACE ranking too. If `False` (and `pull_random=False`), structures are drawn in arbitrary file order, so the ranking above doesn't affect which ones are used. This only matters when the pool is bigger than `initial_gen`, which in practice means long TPE runs (pools of hundreds). In Alex's long TPE runs with `False`, the pool often contained a structure lower in energy than the run's final result.
 - `read_exisiting_structures=True` and `path_to_structures='reference_structures'`: tell FUSE to use that pool. Leave these as they are. (The misspelling in `read_exisiting_structures` is FUSE's own.)
 - `clear_previous_structures=True`: wipe any old pool before starting a fresh run. `fuse_cont_run.sh` sets this to `False` and `restart=True` for continuations.
 - `generate_structures_only=True` would generate and rank the pool, then exit. This is useful for checking the pool before committing GPU time to a search.
@@ -176,7 +178,11 @@ These automate the manual steps above when you're running many compositions. Run
 | `fuse_analysis.sh` | Collects energies and space groups from every `global_minimum.cif` under the current directory |
 
 Notes on `fuse_setup_runs.sh`:
-- **It submits 6 jobs straight away:** 2 each of `tpe`, `rand` and `pso`, in `<composition>/<algo>[-n]/`. The template `mlgen_mace_input.py` and `submit_FUSE` in `source_dir` are copied in, with the composition and `gn_search` patched.
+- **It submits 2 jobs per run type straight away,** in `<composition>/<type>[-n]/`. The template `mlgen_mace_input.py` and `submit_FUSE` in `source_dir` are copied in, and the composition and run-type settings are patched. Choose the run types with `--algos "…"` (default `"tpe rand nopool"`):
+  - `tpe`, `rand`: gn-boss pool, drawn in file order (`pull_spp_rank=False`)
+  - `tperank`, `randrank`: gn-boss pool, drawn lowest MACE energy first (`pull_spp_rank=True`)
+  - `nopool`: no gn-boss (`generate_gn_boss_structures=False`)
+  - `pso` is rejected, because gn-boss's PSO mode is broken (see above). `nopool` is the equivalent.
 - **The composition is given as a formula,** such as `In2Ga2ZnO7` or `Ca3Ti2O7`. It works for any elements, and the template's `composition={...}` line is rewritten to match.
 - Directories that already exist are skipped and never resubmitted. Without `--registry`, numbering always starts at 1, so a second call for the same composition does nothing. Use a registry to keep adding runs (`-3`, `-4`, ...).
 
@@ -194,6 +200,7 @@ Paths in the registry are relative to the folder the CSV is in, so keep the CSV 
 | `fuse_build_registry.py <root_dir> <out.csv>` | Scans the run directories and builds the registry from scratch |
 | `fuse_update_registry.py <registry.csv> <root_dir>` | Updates rows marked `running` and fills in results for completed runs |
 | `fuse_collect_structs.py <registry.csv> [root_dir]` | Gathers all `global_minimum.cif` files and renames them consistently using the registry |
+| `fuse_harvest_pool.py <root_dir> <out_dir> [--top N] [--window EV] [--registry <csv>]` | Gathers the lowest-energy MACE-relaxed structures from every gn-boss pool (`reference_structures/ranking.csv`) into one folder, with a summary CSV comparing each composition's pool best with its best FUSE result. Exploded or failed relaxations are dropped, identical pools are merged, and existing files are never overwritten |
 
 `fuse_build_registry.py` relies on Alex's directory layout: composition folders must be named as formulas (as `setup_runs` creates them), and runs count as "short" only if their path contains `short-run`. You'll only need it to rebuild a registry from existing runs. If you start from the template, `setup_runs` and `update_registry` keep it up to date.
 
