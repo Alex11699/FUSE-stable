@@ -17,8 +17,10 @@
 #                          run's slurm-*.out files where possible (time summed over jobs)
 #   --relabel-pso          algo 'pso' -> 'nopool' (gn-boss's PSO mode crashes, so these runs
 #                          never had a pool). Paths/directories are not touched.
-#   charge balance         compositions that are not charge balanced (In3+ Ga3+ Zn2+ O2- and
-#                          common oxidation states) are reported, not changed.
+#   charge balance         finished runs (complete/converged) of compositions that are not charge
+#                          balanced (In3+ Ga3+ Zn2+ O2- and common oxidation states) -> status
+#                          'off_stoich': kept on record but out of every 'complete' count.
+#                          --keep-off-stoich only reports them instead.
 #
 # With --apply, the original is copied to <registry>.bak-<timestamp> before writing.
 
@@ -76,6 +78,8 @@ def main():
     ap.add_argument('--drop-stale', action='store_true')
     ap.add_argument('--relabel-pso', action='store_true')
     ap.add_argument('--energy-window', type=float, default=1.0)
+    ap.add_argument('--keep-off-stoich', action='store_true',
+                    help='only report non-charge-balanced compositions, do not change their status')
     a = ap.parse_args()
 
     with open(a.registry) as fh:
@@ -156,12 +160,25 @@ def main():
         if n:
             log.append(f"relabelled {n} 'pso' rows as 'nopool' (paths unchanged)")
 
-    # 6. report: charge balance
+    # 6. charge balance
     for s in sorted({r['stoich'] for r in rows}):
         q = charge(s)
-        if q not in (0, None):
-            nrun = sum(r['stoich'] == s for r in rows)
-            log.append(f"REPORT (not changed): {s} is not charge balanced (net {q:+d}); {nrun} rows")
+        if q in (0, None):
+            continue
+        these = [r for r in rows if r['stoich'] == s]
+        if a.keep_off_stoich:
+            log.append(f"REPORT (not changed): {s} is not charge balanced (net {q:+d}); {len(these)} rows")
+            continue
+        n = 0
+        for r in these:
+            if r['status'] in ('complete', 'converged'):
+                r['status'] = 'off_stoich'; n += 1
+        already = sum(r['status'] == 'off_stoich' for r in these) - n
+        other = len(these) - n - already
+        if n or other:
+            log.append(f"off_stoich: {s} is not charge balanced (net {q:+d}); {n} finished rows marked"
+                       + (f", {already} already marked" if already else "")
+                       + (f", {other} unfinished left as they are" if other else ""))
 
     print("\n".join(log) if log else "nothing to change")
     statuses = {}
