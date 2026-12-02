@@ -66,7 +66,7 @@ convert_pickles() {
         return
     fi
     [[ "$KEEP_PICKLES" == 1 ]] || opts="--delete-pickles"
-    python "$conv" . fuseall_res $opts >> job_timing.txt 2>&1 \
+    python "$conv" . fuseall_res --min-age 0 $opts >> job_timing.txt 2>&1 \
         || echo "pickle conversion failed; pickles kept" >> job_timing.txt
 }
 

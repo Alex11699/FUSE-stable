@@ -14,8 +14,10 @@
 #   Energies are FUSE's per-atom MACE energies, written as total energy in the .res TITL line.
 #
 # Safety:
-#   * Runs that are still going (fuse_state says 'continuing') are skipped entirely: FUSE needs
-#     structures/*.p to number new structures, schedule RL updates and restart.
+#   * Runs that may still be going are skipped entirely (FUSE needs structures/*.p to number new
+#     structures, schedule RL updates and restart): fuse_state says 'continuing', a Slurm job of
+#     yours (squeue) is running in or below the run directory, or a pickle was written less than
+#     --min-age hours ago (default 2). Old runs have no fuse_state, hence the last two checks.
 #   * --delete-pickles removes a run's pickles only after every one of them was read, and only
 #     for finished runs. Old runs without fuse_state count as finished; don't delete pickles of
 #     an old run you still intend to continue.
@@ -24,7 +26,7 @@
 # Older pickles carry the whole MACE calculator (~80 MB each). They are read WITHOUT torch/MACE:
 # calculator/model objects are replaced by empty placeholders, so this runs on a login node.
 
-import argparse, csv, io, math, os, pickle, re, shutil, sys, zipfile
+import argparse, csv, io, math, os, pickle, re, shutil, subprocess, sys, time, zipfile
 
 ELEMENTS = set('''H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se
 Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb
@@ -49,6 +51,18 @@ def composition_dir(run_dir):
             return d
         d = os.path.dirname(d)
     return None
+
+
+def job_touches_run(job_dir, run_dir):
+    """True if a job working in job_dir may be writing to run_dir: same dir, a dir inside the run
+    (e.g. cont1/), or a run dir containing it. A job in a composition folder or above (such as this
+    conversion job) does not count."""
+    if job_dir == run_dir or job_dir.startswith(run_dir + os.sep):
+        return True
+    if run_dir.startswith(job_dir + os.sep):
+        c = composition_dir(job_dir)
+        return c is not None and os.path.realpath(c) != job_dir
+    return False
 
 
 PICK = re.compile(r'(?:^|/)([IS]-\d+)\.p$')
@@ -145,7 +159,20 @@ def main():
     ap.add_argument('--delete-pickles', action='store_true')
     ap.add_argument('--keep-unconverged', action='store_true')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--min-age', type=float, default=2.0,
+                    help='skip runs with a pickle newer than this many hours (default 2)')
     a = ap.parse_args()
+    try:
+        q = subprocess.run(['squeue', '--me', '-h', '-o', '%i %Z'], capture_output=True, text=True, timeout=60)
+        if q.returncode != 0:
+            raise OSError(q.stderr)
+        me = os.environ.get('SLURM_JOB_ID')   # this job itself (e.g. called from submit_FUSE) doesn't count
+        job_dirs = [os.path.realpath(l.split(None, 1)[1]) for l in q.stdout.splitlines()
+                    if len(l.split(None, 1)) == 2 and l.split()[0] != me]
+    except Exception as e:
+        job_dirs = []
+        print(f"warning: could not query squeue ({str(e).strip()[:80]}); relying on fuse_state and --min-age only")
+    now = time.time()
     out_abs = os.path.abspath(a.out_dir)
     if not a.dry_run:
         os.makedirs(a.out_dir, exist_ok=True)
@@ -160,9 +187,22 @@ def main():
             state = open(os.path.join(run_dir, 'fuse_state')).read().split()
         except OSError:
             state = []
+        rd = os.path.realpath(run_dir)
+        live = [d for d in job_dirs if job_touches_run(d, rd)]
+        newest = 0.0
+        if kind == 'dir':
+            sd = os.path.join(run_dir, 'structures')
+            newest = max((os.path.getmtime(os.path.join(sd, f)) for f in os.listdir(sd) if PICK.search(f)), default=0.0)
+        why = None
         if state and state[0] == 'continuing':
+            why = 'fuse_state says continuing'
+        elif live:
+            why = 'a Slurm job is running in ' + os.path.relpath(live[0], rd)
+        elif now - newest < a.min_age * 3600:
+            why = f'pickle written {(now - newest) / 3600:.1f} h ago'
+        if why:
             totals['skipped_running'] += 1
-            print(f"skip (still running): {run_dir}")
+            print(f"skip (may still be running: {why}): {run_dir}")
             continue
         cdir = composition_dir(run_dir)
         if cdir is None:
