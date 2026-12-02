@@ -158,6 +158,8 @@ When FUSE finishes its `iterations` without converging (no new global minimum fo
 | `limit` | stopped after `MAX_CONT` continuations, **not converged** | `complete` |
 | `failed <code>` | FUSE exited with an error; not resubmitted | `failed` |
 
+**At the end of a finished run** (`converged` or `limit`), `submit_FUSE` runs `alex-scripts/fuse_pickles_to_res.py`: every structure the run relaxed (`structures/*.p`, or inside `structures.zip`) is written as a small `.res` file with its energy to `<run>/fuseall_res/`, and the pickles are deleted. Set `KEEP_PICKLES=1` at the top of `submit_FUSE` to keep them. The script is found through the FUSE install, or set `FUSE_SCRIPTS=/path/to/scripts` in your environment. While a run is going it needs its pickles, so don't delete them by hand.
+
 A job killed by the walltime can't resubmit itself; `fuse_update_registry.py` marks it `timeout`. From the second job on, `restart=True` is already set, so you can just `sbatch submit_FUSE` again in that directory. `fuse_update_registry.py` takes the energy from the latest job and sums `time_taken` over all jobs.
 
 ### Submit
@@ -174,6 +176,8 @@ A finished run directory contains, among other things:
 - `global_minimum.cif`: the lowest-energy structure found
 - `log_file.csv`, `output.txt`: progress and energies
 - `restart/`, `backup/`, `*.p`: state needed to continue the run
+- `structures/I-*.p`, `S-*.p`: every relaxed structure (initial population, then basin-hopping steps). Needed while the run is going; converted and deleted at the end (see above)
+- `fuseall_res/`: those structures as `.res` files, named `<comp>_<run>_fuseall_<I|S>-<n>.res`. They appear as **FUSE-all** in the hull scripts
 - `bondtable.npz`: FUSE generates this itself at the start of the run, so you don't need to supply it
 
 ---
@@ -197,6 +201,7 @@ Notes on `fuse_setup_runs.sh`:
   - `tpe`, `rand`: gn-boss pool, drawn in file order (`pull_spp_rank=False`)
   - `tperank`, `randrank`: gn-boss pool, drawn lowest MACE energy first (`pull_spp_rank=True`)
   - `nopool`: no gn-boss (`generate_gn_boss_structures=False`)
+  - `sample`: wide random sampling rather than a search. No gn-boss, `initial_gen=300` and `iterations=300` (so the job relaxes 300 random structures and does no basin hopping), and `MAX_CONT=0` (one job, ~20 h at typical speeds). All 300 end up in `fuseall_res/`
   - `pso` is rejected, because gn-boss's PSO mode is broken (see above). `nopool` is the equivalent.
 - **The composition is given as a formula,** such as `In2Ga2ZnO7` or `Ca3Ti2O7`. It works for any elements, and the template's `composition={...}` line is rewritten to match.
 - Directories that already exist are skipped and never resubmitted. Without `--registry`, numbering always starts at 1, so a second call for the same composition does nothing. Use a registry to keep adding runs (`-3`, `-4`, ...).
@@ -216,6 +221,7 @@ Paths in the registry are relative to the folder the CSV is in, so keep the CSV 
 | `fuse_update_registry.py <registry.csv> <root_dir>` | Updates rows marked `running` and fills in results for completed runs |
 | `fuse_clean_registry.py <registry.csv> <root_dir> [--apply] [--drop-stale] [--relabel-pso]` | Dry run by default. Marks `running` rows whose job is no longer in `squeue` as `abandoned` (or removes them), removes duplicate rows, flags energies >1 eV/atom from the composition median as `bad_energy`, fills missing times and energies from Slurm output, optionally relabels `pso` as `nopool`, and marks finished runs of compositions that aren't charge-balanced as `off_stoich` (`--keep-off-stoich` only reports them). Makes a backup before writing |
 | `fuse_collect_structs.py <registry.csv> [root_dir]` | Gathers all `global_minimum.cif` files and renames them consistently using the registry |
+| `fuse_pickles_to_res.py <root_dir> <out_dir> [--delete-pickles] [--keep-unconverged] [--dry-run]` | Converts `structures/*.p` (or `structures.zip`) of every finished run under `root_dir` (or a single run) into `.res` files with energies, plus `fuseall_summary.csv`. Skips runs still `continuing`, failed relaxations and unconverged structures. Reads old 80 MB pickles without torch/MACE. `--delete-pickles` only removes a run's pickles once all were read. Never overwrites |
 | `fuse_harvest_pool.py <root_dir> <out_dir> [--top N] [--window EV] [--registry <csv>]` | Gathers the lowest-energy MACE-relaxed structures from every gn-boss pool (`reference_structures/ranking.csv`) into one folder, with a summary CSV comparing each composition's pool best with its best FUSE result. Exploded or failed relaxations are dropped, identical pools are merged, and existing files are never overwritten |
 
 `fuse_build_registry.py` relies on Alex's directory layout: composition folders must be named as formulas (as `setup_runs` creates them), and runs count as "short" only if their path contains `short-run`. You'll only need it to rebuild a registry from existing runs. If you start from the template, `setup_runs` and `update_registry` keep it up to date.

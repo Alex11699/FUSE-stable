@@ -12,7 +12,7 @@ import spglib
 root = sys.argv[1] if len(sys.argv) > 1 else '.'
 output = sys.argv[2] if len(sys.argv) > 2 else 'fuse_registry.csv'
 
-ALGO_PAT = re.compile(r'^(pso|rand|tpe|tperank|randrank|nopool)(?:-(s?\d+))?$')
+ALGO_PAT = re.compile(r'^(pso|rand|tpe|tperank|randrank|nopool|sample)(?:-(s?\d+))?$')
 
 def is_short_run(path):
     return 'short-run' in path or 'short_run' in path

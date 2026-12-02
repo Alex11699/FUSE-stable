@@ -23,6 +23,10 @@
 # continued automatically; resubmit it by hand (restart=True is already set from
 # the second job on).
 MAX_CONT=4
+# When the run is finished (converged or limit), every relaxed structure in structures/*.p
+# (or structures.zip) is written as a small .res file to ./fuseall_res/ and the pickles are
+# deleted (they are only needed while the run is going). KEEP_PICKLES=1 keeps them.
+KEEP_PICKLES=0
 
 module purge  # Clears all loaded modules
 
@@ -52,6 +56,20 @@ echo "Python script ended at: $(date)" >> job_timing.txt
 runtime=$((end_time - start_time))
 echo "Python script runtime: $runtime seconds" >> job_timing.txt
 
+# Converter: fuse_pickles_to_res.py from FUSE_SCRIPTS (if set) or the FUSE repo's alex-scripts/
+convert_pickles() {
+    local dir conv opts=""
+    dir="${FUSE_SCRIPTS:-$(python -c 'import importlib.util as u, os; print(os.path.abspath(os.path.join(os.path.dirname(u.find_spec("fuse205").origin), "../alex-scripts")))' 2>/dev/null)}"
+    conv="$dir/fuse_pickles_to_res.py"
+    if [[ ! -f "$conv" ]]; then
+        echo "fuse_pickles_to_res.py not found (looked in '$dir'); pickles kept" >> job_timing.txt
+        return
+    fi
+    [[ "$KEEP_PICKLES" == 1 ]] || opts="--delete-pickles"
+    python "$conv" . fuseall_res $opts >> job_timing.txt 2>&1 \
+        || echo "pickle conversion failed; pickles kept" >> job_timing.txt
+}
+
 # ---------------- automatic continuation ----------------
 if [[ $fuse_status -ne 0 ]]; then
     echo "failed $fuse_status" > fuse_state
@@ -62,6 +80,7 @@ fi
 if grep -q "BH routine converged" output.txt 2>/dev/null; then
     echo "converged" > fuse_state
     echo "BH routine converged; no continuation needed" >> job_timing.txt
+    convert_pickles
     exit 0
 fi
 
@@ -69,6 +88,7 @@ n_done=$(cat .fuse_continuations 2>/dev/null || echo 0)
 if (( n_done >= MAX_CONT )); then
     echo "limit" > fuse_state
     echo "Not converged, but MAX_CONT=$MAX_CONT continuations already used; stopping" >> job_timing.txt
+    convert_pickles
     exit 0
 fi
 

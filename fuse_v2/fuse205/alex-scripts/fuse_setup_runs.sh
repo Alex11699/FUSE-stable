@@ -12,6 +12,9 @@
 #   randrank  as rand, ranked draw
 #   nopool    no gn-boss; FUSE builds the whole initial population itself
 #             (this is what the old 'pso' runs actually did: gn-boss's PSO mode crashes)
+#   sample    wide random sampling, not a search: no gn-boss, initial_gen=300 random structures,
+#             all relaxed and kept (iterations=300, so no basin hopping), one job (MAX_CONT=0).
+#             Every relaxed structure ends up in <run>/fuseall_res/*.res for the hull.
 # Default: "tpe rand nopool"
 set -e
 
@@ -34,9 +37,9 @@ done
 
 for a in $ALGOS; do
     case "$a" in
-        tpe|rand|tperank|randrank|nopool) ;;
+        tpe|rand|tperank|randrank|nopool|sample) ;;
         pso) echo "Error: 'pso' is not supported (gn-boss's PSO mode crashes, giving an empty pool). Use 'nopool' for the equivalent run."; exit 1 ;;
-        *)   echo "Error: unknown algo '$a' (choose from: tpe rand tperank randrank nopool)"; exit 1 ;;
+        *)   echo "Error: unknown algo '$a' (choose from: tpe rand tperank randrank nopool sample)"; exit 1 ;;
     esac
 done
 
@@ -182,6 +185,14 @@ for algo in $ALGOS; do
                 sed -i "s/^generate_gn_boss_structures=[A-Za-z]*/generate_gn_boss_structures=False/" "$f"
                 grep -q "^generate_gn_boss_structures=False" "$f" || { echo "Error: could not set generate_gn_boss_structures=False in $f"; exit 1; }
                 echo "  $dir: patched generate_gn_boss_structures=False (no pool)" ;;
+            sample)
+                sed -i "s/^generate_gn_boss_structures=[A-Za-z]*/generate_gn_boss_structures=False/" "$f"
+                sed -i "s/^initial_gen=[0-9]*/initial_gen=300/; s/^iterations=[0-9]*/iterations=300/" "$f"
+                sed -i "s/^MAX_CONT=[0-9]*/MAX_CONT=0/" "$COMP/$dir/submit_FUSE"
+                grep -q "^initial_gen=300" "$f" && grep -q "^iterations=300" "$f" && grep -q "^generate_gn_boss_structures=False" "$f" \
+                    && grep -q "^MAX_CONT=0" "$COMP/$dir/submit_FUSE" \
+                    || { echo "Error: could not apply sample settings in $COMP/$dir"; exit 1; }
+                echo "  $dir: patched sample run (no pool, initial_gen=300, iterations=300, MAX_CONT=0)" ;;
             *)
                 search="${algo%rank}"
                 ranked=False; [[ "$algo" == *rank ]] && ranked=True
