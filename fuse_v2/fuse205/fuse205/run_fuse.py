@@ -92,6 +92,18 @@ move_des={
 ################################################################################
 #define main fuse function
 ################################################################################
+def _nocalc(rec):
+	"""Copy of a FUSE structure record (dict / nested dicts / ASE Atoms) with any
+	attached calculator removed, for pickling. A MACE calculator carries the whole
+	model (~80 MB), so pickling it made every structures/*.p file that size.
+	FUSE never reuses a stored calculator: run_mace attaches a fresh one per relaxation."""
+	if isinstance(rec, dict):
+		return {k: _nocalc(v) for k, v in rec.items()}
+	if hasattr(rec, 'calc') and hasattr(rec, 'get_positions'):
+		return rec.copy()  # ase.Atoms.copy() does not carry the calculator over
+	return rec
+
+
 def run_fuse(
 composition= '', # composition in dictionary format, set the keys to be the element types and the values to be the composition in integers, e.g. {'Ca':3,'Al':2,'Si':3,'O':12} 
 max_atoms= '', # maximum number of atoms to use within the calculation, e.g. 160
@@ -1250,7 +1262,7 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 		if write_all_structures==True:
 			if write_cifs==True:
 				write(str("structures/"+str("I-")+str('{0:0=7n}'.format(int(keys_to_complete[0]))+".cif")),atoms)
-			pickle.dump(initial_population[keys_to_complete[0]],open(f"structures/I-{int(keys_to_complete[0])}.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
+			pickle.dump(_nocalc(initial_population[keys_to_complete[0]]),open(f"structures/I-{int(keys_to_complete[0])}.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
 		
 		#os.chdir("structures")
 		#print(keys_to_complete[0])
@@ -1277,7 +1289,7 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 		#write out output / restart files for all of the variables we've got so far:
 		os.chdir("restart")
 		#things to write out: search, what else? will need to create something to plot out energy graphs as well?
-		pickle.dump(initial_population,open("initial_population.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
+		pickle.dump(_nocalc(initial_population),open("initial_population.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
 		pickle.dump(using_prebuilt,open("using_prebuilt.p",'wb'))
 		try:
 			pickle.dump(pre_built_structures,open("pre_built_structures.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
@@ -1814,7 +1826,7 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 						except:
 							write(str("structures/"+str("S-")+str('{0:0=7n}'.format(int(keys_to_complete[0]))+".cif")),backup_atoms)
 						
-					pickle.dump(next_generation[keys_to_complete[0]],open(f"structures/S-{int(keys_to_complete[0])}.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)	
+					pickle.dump(_nocalc(next_generation[keys_to_complete[0]]),open(f"structures/S-{int(keys_to_complete[0])}.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)	
 					
 				#set this so that we can record it for the graph:
 				accepted=False
@@ -1951,7 +1963,7 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 				#write out output / restart files for all of the variables we've got so far:
 				os.chdir("restart")
 				#things to write out: search, what else? will need to create something to plot out energy graphs as well?
-				pickle.dump(initial_population,open("initial_population.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
+				pickle.dump(_nocalc(initial_population),open("initial_population.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
 				pickle.dump(using_prebuilt,open("using_prebuilt.p",'wb'))
 				try:
 					pickle.dump(pre_built_structures,open("pre_built_structures.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
@@ -1968,7 +1980,7 @@ t_timeout=None, # set the total run time in seconds, one time has elapsed, will 
 				if search == 1 or 2:
 					pickle.dump(moves,open("moves.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
 					pickle.dump(used_moves,open("used_moves.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
-				pickle.dump(next_generation,open("next_generation.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
+				pickle.dump(_nocalc(next_generation),open("next_generation.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
       		
 				pickle.dump(graph_output,open("graph_output.p",'wb'),protocol=pickle.HIGHEST_PROTOCOL)
 				pandas.DataFrame.from_dict(graph_output).to_csv("graph_output.csv",index=None)
