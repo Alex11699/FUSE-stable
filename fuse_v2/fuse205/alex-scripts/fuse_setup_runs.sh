@@ -1,6 +1,7 @@
 #!/bin/bash
 # fuse_setup_runs.sh - Set up and submit FUSE runs for a given composition
 # Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>] [--algos "<list>"]
+#                             [--iterations N] [--initial-gen N] [--gn-steps N] [--zn-max N] [--time HH:MM:SS]
 # Example: ./fuse_setup_runs.sh In6Ga2ZnO13
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --short --registry /abs/path/to/fuse_registry.csv
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --algos "tperank nopool"
@@ -16,7 +17,16 @@
 #             all relaxed and kept (iterations=300, so no basin hopping), one job (MAX_CONT=0).
 #             Every relaxed structure ends up in <run>/fuseall_res/*.res for the hull.
 # Default: "tpe rand nopool"
-set -e
+#
+# --short: one exploratory job per run, no convergence target. Defaults (each can be overridden):
+#   iterations=150, initial_gen=30, MAX_CONT=0, --time 36:00:00, and for pool runs
+#   gn_max_step=1000 per formula-unit count, gn_zn_range=[1,4] (cells of 1-4 formula units).
+#   Basin hopping was still improving at 46 structures in the old short runs (median gain over the
+#   initial population 28-93 meV/atom, rising with run length), so short runs are ~150 structures.
+#   Good pairs: --algos "tperank nopool" (ranked gn-boss pool vs random start).
+# --iterations / --initial-gen / --gn-steps / --zn-max / --time also work for long runs.
+#
+# Run files are always copied from source_dir, so changes to the template reach every new run.set -e
 
 # --- Args ---
 COMP="${1:?Usage: $0 <composition> [source_dir] [--short] [--registry <path>]}"
@@ -24,6 +34,7 @@ SOURCE_DIR="${2:-$PWD}"
 RUN_TYPE="long"
 REGISTRY=""
 ALGOS="tpe rand nopool"
+ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""
 
 shift 2 2>/dev/null || shift $# 2>/dev/null
 while [[ $# -gt 0 ]]; do
@@ -31,9 +42,25 @@ while [[ $# -gt 0 ]]; do
         --short)    RUN_TYPE="short"; shift ;;
         --registry) REGISTRY="$2";   shift 2 ;;
         --algos)    ALGOS="$2";      shift 2 ;;
+        --iterations)  ITERATIONS="$2";  shift 2 ;;
+        --initial-gen) INITIAL_GEN="$2"; shift 2 ;;
+        --gn-steps)    GN_STEPS="$2";    shift 2 ;;
+        --zn-max)      ZN_MAX="$2";      shift 2 ;;
+        --time)        WALLTIME="$2";    shift 2 ;;
         *)          echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
+
+if [[ "$RUN_TYPE" == "short" ]]; then
+    : "${ITERATIONS:=150}" "${INITIAL_GEN:=30}" "${GN_STEPS:=1000}" "${ZN_MAX:=4}" "${WALLTIME:=36:00:00}"
+fi
+for v in ITERATIONS INITIAL_GEN GN_STEPS ZN_MAX; do
+    [[ -z "${!v}" || "${!v}" =~ ^[0-9]+$ ]] || { echo "Error: ${v} must be a whole number, got '${!v}'"; exit 1; }
+done
+[[ -z "$WALLTIME" || "$WALLTIME" =~ ^[0-9]+:[0-9]{2}:[0-9]{2}$ ]] || { echo "Error: --time must be HH:MM:SS"; exit 1; }
+if [[ -n "$ITERATIONS" && -n "$INITIAL_GEN" && "$ITERATIONS" -lt "$INITIAL_GEN" ]]; then
+    echo "Error: iterations ($ITERATIONS) must be at least initial_gen ($INITIAL_GEN)"; exit 1
+fi
 
 for a in $ALGOS; do
     case "$a" in
@@ -109,6 +136,21 @@ for f in mlgen_mace_input.py submit_FUSE; do
     fi
 done
 
+COMP_DICT=$(parse_comp "$COMP") || exit 1
+if ! grep -q "^composition={[^}]*}" "$SOURCE_DIR/mlgen_mace_input.py"; then
+    echo "Error: no 'composition={...}' line found in $SOURCE_DIR/mlgen_mace_input.py"; exit 1
+fi
+
+# gn-boss silently keeps the template's compound for any formula-unit count over max_atoms,
+# so refuse a --zn-max that would go past it
+if [[ -n "$ZN_MAX" ]]; then
+    fu_atoms=$(python3 -c "import re;print(sum(int(n or 1) for _,n in re.findall(r'([A-Z][a-z]?)(\d*)','$COMP')))")
+    max_atoms=$(sed -n 's/^max_atoms=\([0-9]*\).*/\1/p' "$SOURCE_DIR/mlgen_mace_input.py")
+    if [[ -n "$max_atoms" ]] && (( ZN_MAX * fu_atoms > max_atoms )); then
+        echo "Error: --zn-max $ZN_MAX gives $((ZN_MAX * fu_atoms)) atoms for $COMP, over max_atoms=$max_atoms. Use --zn-max $((max_atoms / fu_atoms)) or less."; exit 1
+    fi
+fi
+
 # --- Create parent composition directory if needed ---
 if [[ ! -d "$COMP" ]]; then
     mkdir -p "$COMP"
@@ -117,10 +159,6 @@ if [[ ! -d "$COMP" ]]; then
     # Copy and patch mlgen_mace_input.py with composition
     cp "$SOURCE_DIR/mlgen_mace_input.py" "$COMP/"
     cp "$SOURCE_DIR/submit_FUSE" "$COMP/"
-    COMP_DICT=$(parse_comp "$COMP")
-    if ! grep -q "^composition={[^}]*}" "$COMP/mlgen_mace_input.py"; then
-        echo "Error: no 'composition={...}' line found in mlgen_mace_input.py"; exit 1
-    fi
     sed -i "s/^composition={[^}]*}/composition=${COMP_DICT}/" "$COMP/mlgen_mace_input.py"
     echo "Patched composition: ${COMP_DICT}"
 else
@@ -166,8 +204,8 @@ for algo in $ALGOS; do
         fi
         mkdir -p "$COMP/$dir"
         NEW_DIR[$dir]=1
-        cp "$COMP/mlgen_mace_input.py" "$COMP/$dir/"
-        cp "$COMP/submit_FUSE" "$COMP/$dir/"
+        cp "$SOURCE_DIR/mlgen_mace_input.py" "$SOURCE_DIR/submit_FUSE" "$COMP/$dir/"
+        sed -i "s/^composition={[^}]*}/composition=${COMP_DICT}/" "$COMP/$dir/mlgen_mace_input.py"
     done
 done
 echo "Created subdirectories: $(for a in $ALGOS; do echo -n "${PRIMARY_DIR[$a]} ${SECONDARY_DIR[$a]} "; done)"
@@ -202,6 +240,30 @@ for algo in $ALGOS; do
                 grep -q "^pull_spp_rank=${ranked}" "$f" || { echo "Error: could not set pull_spp_rank in $f"; exit 1; }
                 echo "  $dir: patched gn_search='${search}', pull_spp_rank=${ranked}" ;;
         esac
+        [[ "$algo" == sample ]] && continue   # sample runs keep their own settings
+        s="$COMP/$dir/submit_FUSE"; done_=""
+        set_num() {  # set_num <file> <name> <value>: replace a "name=<integer>" line
+            sed -i "s/^$2=[0-9]*/$2=$3/" "$1"
+            grep -q "^$2=$3\b" "$1" || { echo "Error: could not set $2=$3 in $1"; exit 1; }
+            done_+=" $2=$3"
+        }
+        [[ -n "$ITERATIONS" ]]  && set_num "$f" iterations "$ITERATIONS"
+        [[ -n "$INITIAL_GEN" ]] && set_num "$f" initial_gen "$INITIAL_GEN"
+        if [[ "$algo" != nopool ]]; then
+            [[ -n "$GN_STEPS" ]] && set_num "$f" gn_max_step "$GN_STEPS"
+            if [[ -n "$ZN_MAX" ]]; then
+                sed -i "s/^gn_zn_range=\[[0-9, ]*\]/gn_zn_range=[1,$ZN_MAX]/" "$f"
+                grep -qF "gn_zn_range=[1,$ZN_MAX]" "$f" || { echo "Error: could not set gn_zn_range in $f"; exit 1; }
+                done_+=" gn_zn_range=[1,$ZN_MAX]"
+            fi
+        fi
+        [[ "$RUN_TYPE" == short ]] && set_num "$s" MAX_CONT 0
+        if [[ -n "$WALLTIME" ]]; then
+            sed -i "s/^#SBATCH --time=.*/#SBATCH --time=$WALLTIME/" "$s"
+            grep -q "^#SBATCH --time=$WALLTIME" "$s" || { echo "Error: could not set --time in $s"; exit 1; }
+            done_+=" time=$WALLTIME"
+        fi
+        [[ -n "$done_" ]] && echo "  $dir: set$done_"
     done
 
     for dir in "$primary" "$secondary"; do
