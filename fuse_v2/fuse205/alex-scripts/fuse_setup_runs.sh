@@ -2,6 +2,7 @@
 # fuse_setup_runs.sh - Set up and submit FUSE runs for a given composition
 # Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>] [--algos "<list>"]
 #                             [--iterations N] [--initial-gen N] [--gn-steps N] [--zn-max N] [--time HH:MM:SS]
+#                             [--gpu l40|a100]
 # Example: ./fuse_setup_runs.sh In6Ga2ZnO13
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --short --registry /abs/path/to/fuse_registry.csv
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --algos "tperank nopool"
@@ -25,6 +26,8 @@
 #   initial population 28-93 meV/atom, rising with run length), so short runs are ~150 structures.
 #   Good pairs: --algos "tperank nopool" (ranked gn-boss pool vs random start).
 # --iterations / --initial-gen / --gn-steps / --zn-max / --time also work for long runs.
+# --gpu l40|a100 sets the GPU type in each new run's submit_FUSE (default: whatever the template has).
+#   L40s queue much faster and run FUSE about as fast: its relaxations are CPU-bound (GPU ~10% busy).
 #
 # Run files are always copied from source_dir, so changes to the template reach every new run.set -e
 
@@ -34,7 +37,7 @@ SOURCE_DIR="${2:-$PWD}"
 RUN_TYPE="long"
 REGISTRY=""
 ALGOS="tpe rand nopool"
-ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""
+ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""
 
 shift 2 2>/dev/null || shift $# 2>/dev/null
 while [[ $# -gt 0 ]]; do
@@ -47,6 +50,7 @@ while [[ $# -gt 0 ]]; do
         --gn-steps)    GN_STEPS="$2";    shift 2 ;;
         --zn-max)      ZN_MAX="$2";      shift 2 ;;
         --time)        WALLTIME="$2";    shift 2 ;;
+        --gpu)         GPU="$2";         shift 2 ;;
         *)          echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -57,6 +61,12 @@ fi
 for v in ITERATIONS INITIAL_GEN GN_STEPS ZN_MAX; do
     [[ -z "${!v}" || "${!v}" =~ ^[0-9]+$ ]] || { echo "Error: ${v} must be a whole number, got '${!v}'"; exit 1; }
 done
+case "$GPU" in
+    "") GRES="" ;;
+    l40|L40)   GRES="lovelace_l40" ;;
+    a100|A100) GRES="ampere_a100" ;;
+    *) echo "Error: --gpu must be l40 or a100, got '$GPU'"; exit 1 ;;
+esac
 [[ -z "$WALLTIME" || "$WALLTIME" =~ ^[0-9]+:[0-9]{2}:[0-9]{2}$ ]] || { echo "Error: --time must be HH:MM:SS"; exit 1; }
 if [[ -n "$ITERATIONS" && -n "$INITIAL_GEN" && "$ITERATIONS" -lt "$INITIAL_GEN" ]]; then
     echo "Error: iterations ($ITERATIONS) must be at least initial_gen ($INITIAL_GEN)"; exit 1
@@ -206,6 +216,17 @@ for algo in $ALGOS; do
         NEW_DIR[$dir]=1
         cp "$SOURCE_DIR/mlgen_mace_input.py" "$SOURCE_DIR/submit_FUSE" "$COMP/$dir/"
         sed -i "s/^composition={[^}]*}/composition=${COMP_DICT}/" "$COMP/$dir/mlgen_mace_input.py"
+        if [[ -n "$GRES" ]]; then   # comment out every --gres line, then use (or add) the chosen one
+            s_="$COMP/$dir/submit_FUSE"
+            sed -i 's/^#SBATCH --gres=/##SBATCH --gres=/' "$s_"
+            if grep -q "^##SBATCH --gres=gpu:$GRES:1" "$s_"; then
+                sed -i "0,/^##SBATCH --gres=gpu:$GRES:1/s//#SBATCH --gres=gpu:$GRES:1/" "$s_"
+            else
+                sed -i "0,/^#SBATCH --partition=/s//#SBATCH --gres=gpu:$GRES:1\n&/" "$s_"
+            fi
+            [[ $(grep -c "^#SBATCH --gres=gpu:$GRES:1" "$s_") == 1 && $(grep -c "^#SBATCH --gres=" "$s_") == 1 ]] \
+                || { echo "Error: could not set the GPU to $GRES in $s_"; exit 1; }
+        fi
     done
 done
 echo "Created subdirectories: $(for a in $ALGOS; do echo -n "${PRIMARY_DIR[$a]} ${SECONDARY_DIR[$a]} "; done)"
