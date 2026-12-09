@@ -22,7 +22,7 @@
 #     "$(find ~/work/ML-opts/FUSE_v2/fuseall_harvest -name '*fuseall_S-*.res' | shuf -n 6 --random-source=<(yes))"
 
 UNRELAXED="${1:-}"; PERTURB="${2:-}"
-STACK=3
+STACK=${STACK:-4}   # copies run at once in part 2 (sbatch --export=ALL,STACK=6 ... to change)
 [[ -z "$UNRELAXED$PERTURB" ]] && { echo "Give the structure files (see the header)"; exit 1; }
 
 module purge
@@ -38,7 +38,9 @@ nvidia-smi --query-gpu=timestamp,name,utilization.gpu,memory.used --format=csv -
 SMI=$!
 
 echo "=== Part 1: all variants, $(date)"
-python -u "$B" $UNRELAXED --perturb $PERTURB --csv bench_variants.csv
+# part 1 gets the same CPU-thread share as one stacked copy in part 2, so they compare like with like
+OMP_NUM_THREADS=$((SLURM_CPUS_PER_TASK / STACK)) python -u "$B" $UNRELAXED --perturb $PERTURB --csv bench_variants.csv 2>&1 | grep -v "logm result\|self.logm\|weights_only\|torch.load"
+
 
 T=$((SLURM_CPUS_PER_TASK / STACK))
 for v in fuse fast; do

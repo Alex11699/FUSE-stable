@@ -69,6 +69,7 @@ def main():
     calcs = {}
     def get_calc(dtype):
         if dtype not in calcs:
+            torch.set_default_dtype(getattr(torch, dtype))
             try:
                 calcs[dtype] = MACECalculator(model_paths=model, device=dev, default_dtype=dtype, cueq=(dev == 'cuda'))
             except Exception as e:
@@ -87,9 +88,10 @@ def main():
     tmp = tempfile.mkdtemp(dir='.')
     rows = []
     print(f"GPU {gpu}; {len(starts)} structures x {len(a.variants)} variants\n")
-    for name, at0 in starts:
-        for v in a.variants:
-            cfg = VARIANTS[v]
+    order = sorted(a.variants, key=lambda v: VARIANTS[v]['dtype'] != 'float64')
+    for v in order:
+        cfg = VARIANTS[v]
+        for name, at0 in starts:
             at = standardize(at0.copy()) if cfg['std'] else at0.copy()
             at.calc = get_calc(cfg['dtype'])
             steps, ok = 0, True
@@ -121,9 +123,11 @@ def main():
     with open(a.csv, 'w', newline='') as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
 
-    ref = {r['structure']: r['energy'] for r in rows if r['variant'] == 'fuse'}
-    print(f"\nSummary on {gpu} (medians over structures; dE vs 'fuse' in meV/atom):")
-    print(f"{'variant':11s}{'total s':>9s}{'s/relax':>9s}{'steps':>7s}{'ms/step':>9s}{'atoms':>7s}{'ok':>6s}{'|dE|':>7s}{'>5 meV lower':>14s}")
+    refv = next((v for v in ('fuse', 'fuse_f32') if any(r['variant'] == v and r['ok'] for r in rows)), None)
+    ref = {r['structure']: r['energy'] for r in rows if r['variant'] == refv}
+    print(f"\nSummary on {gpu}, {torch.get_num_threads()} CPU threads (medians over structures; dE vs '{refv}' in meV/atom,"
+          f" positive = higher than {refv}):")
+    print(f"{'variant':11s}{'total s':>9s}{'s/relax':>9s}{'steps':>7s}{'ms/step':>9s}{'atoms':>7s}{'ok':>6s}{'|dE|':>7s}{'>5 meV higher':>15s}{'>5 meV lower':>14s}")
     for v in a.variants:
         rr = [r for r in rows if r['variant'] == v]
         dE = [1000 * (r['energy'] - ref[r['structure']]) for r in rr
@@ -131,7 +135,8 @@ def main():
         print(f"{v:11s}{sum(r['seconds'] for r in rr):9.0f}{st.median(r['seconds'] for r in rr):9.1f}"
               f"{st.median(r['steps'] for r in rr):7.0f}{st.median(r['ms_per_step'] for r in rr):9.1f}"
               f"{st.median(r['natoms'] for r in rr):7.0f}{sum(r['ok'] for r in rr):>4d}/{len(rr):<2d}"
-              + (f"{st.median(abs(x) for x in dE):7.1f}{sum(x < -5 for x in dE):>8d}/{len(dE)}" if dE and v != 'fuse' else ''))
+              + (f"{st.median(abs(x) for x in dE):7.1f}{sum(x > 5 for x in dE):>9d}/{len(dE):<5d}{sum(x < -5 for x in dE):>8d}/{len(dE)}"
+                 if dE and v != refv else ''))
     print(f"\nPer-relaxation results: {a.csv}")
 
 
