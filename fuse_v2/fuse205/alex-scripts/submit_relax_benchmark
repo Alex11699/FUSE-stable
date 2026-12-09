@@ -1,0 +1,67 @@
+#!/bin/bash
+#SBATCH --time=06:00:00
+#SBATCH --partition=gpu
+#SBATCH --job-name=FUSE_bench
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=42
+#SBATCH --mem-per-cpu=3700
+#SBATCH --gres=gpu:ampere_a100:1
+##SBATCH --gres=gpu:lovelace_l40:1
+#SBATCH --account=su007-bk-gpu
+
+# Relaxation benchmark for FUSE (see fuse_relax_benchmark.py), in two parts:
+#   1. every variant, one after another, on the same structures
+#   2. stacking: STACK copies of the 'fuse' and the 'fast' variant at the same time on the one GPU,
+#      compared with one copy from part 1 (same structures), for the throughput gain from stacking
+# GPU load is logged every 5 s to gpu_log.csv. For an L40, swap the two --gres lines and use a new folder.
+#
+# Usage (in an empty folder): sbatch submit_relax_benchmark "<unrelaxed files>" "<relaxed files to perturb>"
+#   e.g. sbatch submit_relax_benchmark \
+#     "$(find ~/work/ML-opts/FUSE_v2/quaternaries/Nov-runs/In3GaZn2O8/tperank/gn-boss -path '*structures/gnboss_*.cif' | shuf -n 6 --random-source=<(yes))" \
+#     "$(find ~/work/ML-opts/FUSE_v2/fuseall_harvest -name '*fuseall_S-*.res' | shuf -n 6 --random-source=<(yes))"
+
+UNRELAXED="${1:-}"; PERTURB="${2:-}"
+STACK=3
+[[ -z "$UNRELAXED$PERTURB" ]] && { echo "Give the structure files (see the header)"; exit 1; }
+
+module purge
+ml GCC/11.3.0 OpenMPI/4.1.4
+source /home/m/msrbzq/APPS/miniconda3/etc/profile.d/conda.sh
+conda activate FUSE_205
+
+S="${FUSE_SCRIPTS:-$(python -c 'import importlib.util as u, os; print(os.path.abspath(os.path.join(os.path.dirname(u.find_spec("fuse205").origin), "../alex-scripts")))')}"
+B="$S/fuse_relax_benchmark.py"
+[[ -f "$B" ]] || { echo "fuse_relax_benchmark.py not found in $S (set FUSE_SCRIPTS)"; exit 1; }
+
+nvidia-smi --query-gpu=timestamp,name,utilization.gpu,memory.used --format=csv -l 5 > gpu_log.csv &
+SMI=$!
+
+echo "=== Part 1: all variants, $(date)"
+python -u "$B" $UNRELAXED --perturb $PERTURB --csv bench_variants.csv
+
+T=$((SLURM_CPUS_PER_TASK / STACK))
+for v in fuse fast; do
+    echo; echo "=== Part 2: $STACK copies of '$v' at once, $(date)"
+    t0=$(date +%s)
+    for i in $(seq 1 $STACK); do
+        OMP_NUM_THREADS=$T python -u "$B" $UNRELAXED --perturb $PERTURB --variants $v --csv bench_stack_${v}_$i.csv \
+            > stack_${v}_$i.log 2>&1 &
+    done
+    wait $(jobs -p | grep -v "^$SMI$")
+    t1=$(date +%s)
+    single=$(python -c "import csv; print(round(sum(float(r['seconds']) for r in csv.DictReader(open('bench_variants.csv')) if r['variant']=='$v')))")
+    echo "  $STACK copies took $((t1 - t0)) s together; one copy alone took ${single} s"
+    python -c "print(f'  throughput gain from stacking $STACK: {$STACK * $single / max($((t1 - t0)), 1):.2f}x')"
+done
+
+kill $SMI 2>/dev/null
+echo; echo "GPU use (busy %, from gpu_log.csv):"
+python - <<'EOF'
+import csv, statistics as st
+rows = list(csv.reader(open('gpu_log.csv')))[1:]
+u = [float(r[2].strip().split()[0]) for r in rows if len(r) > 2 and r[2].strip()[:1].isdigit()]
+m = [float(r[3].strip().split()[0]) for r in rows if len(r) > 3 and r[3].strip()[:1].isdigit()]
+if u: print(f"  {rows[0][1].strip()}: median utilisation {st.median(u):.0f}%, max memory {max(m):.0f} MiB over {len(u)} samples")
+EOF
+echo "Finished $(date)"
