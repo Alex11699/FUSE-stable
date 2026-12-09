@@ -29,12 +29,13 @@ def find_graphs(paths):
     out = []
     for p in paths:
         if os.path.isfile(p):
-            out.append(p); continue
+            out.append((os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(p)))), p)); continue
+        root = os.path.dirname(os.path.abspath(p.rstrip('/')))
         for dirpath, dirnames, filenames in os.walk(p):
             if 'graph_output.csv' in filenames and os.path.basename(dirpath) == 'restart':
-                out.append(os.path.join(dirpath, 'graph_output.csv'))
+                out.append((root, os.path.join(dirpath, 'graph_output.csv')))
                 dirnames[:] = []
-    return sorted(out)
+    return sorted(out, key=lambda t: t[1])
 
 
 def main():
@@ -48,9 +49,9 @@ def main():
     graphs = find_graphs(a.paths)
     if not graphs:
         raise SystemExit('no restart/graph_output.csv found')
-    curves = {}
-    for g in graphs:
-        run = os.path.relpath(os.path.dirname(os.path.dirname(g)))
+    curves, bests = {}, {}
+    for root, g in graphs:
+        run = os.path.relpath(os.path.dirname(os.path.dirname(os.path.abspath(g))), root)
         rows = list(csv.DictReader(open(g)))
         E = [float(r['energy']) for r in rows]
         ok = [e for e in E if e < FAIL]
@@ -64,7 +65,7 @@ def main():
                 best, best_at = e, (i, r['type'], r['step'])
             curve.append(best)
         final = best
-        curves[run] = curve
+        curves[run] = curve; bests[run] = final
         acc = [r['accepted?'] for r in rows if r['type'] == 'S' and r['accepted?'] in ('True', 'False')]
         okI = [e for r, e in zip(rows, E) if r['type'] == 'I' and e < FAIL]
         ref = min(okI) if okI else sorted(ok)[len(ok) // 2]
@@ -81,6 +82,17 @@ def main():
               '  '.join(f"{m}:{1000 * (curve[m - 1] - final):.0f}" for m in marks))
         if newmin_moves:
             print('  new minima from moves: ' + ', '.join(f"{k}x{v}" for k, v in newmin_moves.most_common()))
+
+    # runs of the same composition (same parent folder) should agree to within tens of meV/atom
+    by_comp = {}
+    for run, b in bests.items():
+        by_comp.setdefault(os.path.dirname(run), []).append((run, b))
+    for comp, lst in by_comp.items():
+        for run, b in lst:
+            others = [x for r, x in lst if r != run]
+            if others and (st.median(others) - b) * 1000 > a.suspect:
+                print(f"\n** SUSPECT: {run} best {b:.3f} eV/atom is {1000 * (st.median(others) - b):.0f} meV/atom "
+                      f"below the other {comp or 'runs'} runs (median {st.median(others):.3f}) **")
 
     if a.csv:
         n = max(len(c) for c in curves.values())

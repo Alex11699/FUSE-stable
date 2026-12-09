@@ -323,6 +323,9 @@ def rank_gen_structures(o='',ranking='',path_to_structures='',assemble_spp_='',v
          		
 
             energy = energy / len(atoms)
+            if abs(energy) > 1.e15:   # a failed relaxation (1e20 total) stays 1e20, so the pull filter drops it
+                energy = 1.e20
+                converged = False
             # sanity check: exploded / failed relaxations go to the bottom and are never pulled
             try:
                 if not (float(energy) == float(energy)) or abs(float(energy)) == float('inf') or float(energy) < rank_energy_floor:

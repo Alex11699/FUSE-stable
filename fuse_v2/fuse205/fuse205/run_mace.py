@@ -46,6 +46,25 @@ if MACE_model_path is None:
 	MACE_model_path = MACE_model_paths[0]
 elif not os.path.isfile(MACE_model_path):
 	raise FileNotFoundError(f"MACE_MODEL is set but the file does not exist: {MACE_model_path}")
+# Collapse guard: a relaxed structure with any two atoms closer than this (Angstrom) is treated as a
+# failed relaxation (energy 1e20, converged=False). MACE can relax some structures into unphysical,
+# far-too-dense arrangements with energies ~1 eV/atom below anything real; these then win the pool
+# ranking and basin hopping. Set os.environ['FUSE_MIN_DIST'] in the input file to change it, or 0 to
+# switch it off. No real oxide has cation-O or O-O distances below ~1.4 A.
+MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.2'))
+print(f"Collapse guard: relaxed structures with interatomic distances < {MIN_DIST} A are rejected")
+
+def _too_close(atoms):
+	if MIN_DIST <= 0:
+		return None
+	from ase.neighborlist import neighbor_list
+	d = neighbor_list('d', atoms, MIN_DIST)
+	return float(d.min()) if len(d) else None
+
+def _max_force(atoms):
+	import numpy as np
+	return float(np.linalg.norm(atoms.get_forces(), axis=1).max())
+
 calc = MACECalculator(model_paths=MACE_model_path, device=device, default_dtype="float64", cueq=cueq)
 print(f"Using MACE model at: {MACE_model_path} with device={device}")
 
@@ -82,11 +101,10 @@ def run_mace(atoms):
 	qn.attach(traj)
 	qn.run(fmax=0.1,steps=500)
 	
-	forces=atoms.get_forces()
-	if abs(forces.max()) >= 0.5:
-		converged=False
-		
-		return atoms,energy,converged
+	# reject structures FIRE could not bring near a minimum (largest per-atom force, not the largest
+	# signed component, and return an energy: this used to raise NameError on an undefined 'energy')
+	if _max_force(atoms) >= 0.5:
+		return atoms,atoms.get_potential_energy(),False
 
 	try:	
 		lattice,positions,numbers=spglib.standardize_cell(atoms,symprec=1.e-5)
@@ -139,12 +157,12 @@ def run_mace(atoms):
 	#write(j+"_after.cif",atoms)
 	
 	energy=atoms.get_potential_energy()
-	
-	forces=atoms.get_forces()
-	if abs(forces.max()) <= ftol*1.2:
-		converged=True
-	else:
-		converged=False
-	#print("\n\n****",atoms,energy,converged,"\n\n")
-	
+	converged = _max_force(atoms) <= ftol*1.2
+
+	dmin = _too_close(atoms)
+	if dmin is not None:
+		print(f"Collapse guard: rejected {atoms.get_chemical_formula()} (shortest distance {dmin:.2f} A, "
+		      f"E = {energy/len(atoms):.3f} eV/atom)")
+		return atoms,1.e20,False
+
 	return atoms,energy,converged

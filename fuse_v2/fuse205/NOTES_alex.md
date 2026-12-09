@@ -139,6 +139,10 @@ os.environ['MACE_MODEL']='/path/to/mace-omat-0-medium.model'
 - The model loads in float64 with cuEquivariance acceleration on GPU (`fuse205/run_mace.py`). If an unusual or fine-tuned model fails to load, try setting `cueq=False` there first.
 - MACE runs need a GPU node. `submit_FUSE` already requests one.
 
+### Collapse guard
+
+MACE occasionally relaxes a structure into an unphysical, over-dense arrangement whose energy is ~1 eV/atom below anything real (seen at InGa₃Zn₂O₈: −6.55 vs −5.43 eV/atom). Such a structure wins the pool ranking and then traps basin hopping. `run_mace.py` therefore rejects any relaxed structure with two atoms closer than 1.2 Å, treating it as a failed relaxation (energy 1e20). This covers pool ranking and basin hopping. To change the threshold, add `os.environ['FUSE_MIN_DIST'] = '1.4'` near the top of `mlgen_mace_input.py` (`'0'` switches it off).
+
 ### Edit `submit_FUSE`
 
 - Change the `source .../miniconda3/etc/profile.d/conda.sh` line to your own miniconda.
