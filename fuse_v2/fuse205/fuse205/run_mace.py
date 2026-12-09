@@ -50,8 +50,9 @@ elif not os.path.isfile(MACE_model_path):
 # failed relaxation (energy 1e20, converged=False). MACE can relax some structures into unphysical,
 # far-too-dense arrangements with energies ~1 eV/atom below anything real; these then win the pool
 # ranking and basin hopping. Set os.environ['FUSE_MIN_DIST'] in the input file to change it, or 0 to
-# switch it off. No real oxide has cation-O or O-O distances below ~1.4 A.
-MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.2'))
+# switch it off. Default 1.5 A: catches O-O pairs at or below the O2 molecule (1.21 A) and peroxide/
+# superoxide-like pairs (1.3-1.5 A); real IGZO structures have cation-O >= ~1.8 A and O-O >= ~2.4 A.
+MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.5'))
 print(f"Collapse guard: relaxed structures with interatomic distances < {MIN_DIST} A are rejected")
 
 def _too_close(atoms):

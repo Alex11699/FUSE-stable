@@ -141,7 +141,7 @@ os.environ['MACE_MODEL']='/path/to/mace-omat-0-medium.model'
 
 ### Collapse guard
 
-MACE occasionally relaxes a structure into an unphysical, over-dense arrangement whose energy is ~1 eV/atom below anything real (seen at InGa₃Zn₂O₈: −6.55 vs −5.43 eV/atom). Such a structure wins the pool ranking and then traps basin hopping. `run_mace.py` therefore rejects any relaxed structure with two atoms closer than 1.2 Å, treating it as a failed relaxation (energy 1e20). This covers pool ranking and basin hopping. To change the threshold, add `os.environ['FUSE_MIN_DIST'] = '1.4'` near the top of `mlgen_mace_input.py` (`'0'` switches it off).
+MACE occasionally relaxes a structure into an unphysical, over-dense arrangement whose energy is ~1 eV/atom below anything real (seen at InGa₃Zn₂O₈: −6.55 vs −5.43 eV/atom). Such a structure wins the pool ranking and then traps basin hopping. `run_mace.py` therefore rejects any relaxed structure with two atoms closer than 1.5 Å (the collapsed InGa₃Zn₂O₈ structure had an O–O pair at 1.01 Å), treating it as a failed relaxation (energy 1e20). This covers pool ranking and basin hopping. To change the threshold, add `os.environ['FUSE_MIN_DIST'] = '1.4'` near the top of `mlgen_mace_input.py` (`'0'` switches it off).
 
 ### Edit `submit_FUSE`
 
