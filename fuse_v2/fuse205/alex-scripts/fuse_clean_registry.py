@@ -22,7 +22,9 @@
 #                          'off_stoich': kept on record but out of every 'complete' count.
 #                          --keep-off-stoich only reports them instead.
 #
-# With --apply, the original is copied to <registry>.bak-<timestamp> before writing.
+# With --apply, the original is backed up before writing, unless git already holds it: if the registry
+# (or the file its symlink points to) is tracked in a git repo with no uncommitted changes, the last
+# commit is the backup. Otherwise it is copied to registry_backups/<name>.<timestamp> next to the real file.
 
 import argparse, csv, glob, os, re, shutil, statistics, subprocess, sys, time
 
@@ -187,8 +189,23 @@ def main():
     print(f"\nresult: {len(rows)} rows; " + ", ".join(f"{k} {v}" for k, v in sorted(statuses.items())))
 
     if a.apply:
-        bak = f"{a.registry}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
-        shutil.copy2(a.registry, bak)
+        real = os.path.realpath(a.registry)
+        try:
+            import subprocess
+            clean = subprocess.run(['git', '-C', os.path.dirname(real), 'status', '--porcelain', '--', real],
+                                   capture_output=True, text=True, timeout=30)
+            tracked = subprocess.run(['git', '-C', os.path.dirname(real), 'ls-files', '--error-unmatch', real],
+                                     capture_output=True, text=True, timeout=30)
+            in_git = clean.returncode == 0 and tracked.returncode == 0 and clean.stdout.strip() == ''
+        except Exception:
+            in_git = False
+        if in_git:
+            bak = 'none needed: the current version is committed in git (git log / git checkout to restore)'
+        else:
+            bdir = os.path.join(os.path.dirname(real), 'registry_backups')
+            os.makedirs(bdir, exist_ok=True)
+            bak = os.path.join(bdir, f"{os.path.basename(real)}.{time.strftime('%Y%m%d-%H%M%S')}")
+            shutil.copy2(real, bak)
         with open(a.registry, 'w', newline='') as fh:
             w = csv.DictWriter(fh, fieldnames=fields); w.writeheader(); w.writerows(rows)
         print(f"written {a.registry} (backup: {bak})")
