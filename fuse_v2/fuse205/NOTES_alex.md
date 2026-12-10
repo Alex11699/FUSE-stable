@@ -7,6 +7,24 @@ This branch is upstream [lrcfmd/FUSE-stable](https://github.com/lrcfmd/FUSE-stab
 - **Conda env exports:** `environment*.yml`, in this folder
 - **Helper scripts:** `alex-scripts/`, for setting up, continuing and collecting runs in bulk (optional, see below)
 
+## What changed in December 2026 (read this if you set up before then)
+
+1. **Reinstall as editable:** `pip uninstall -y fuse205 && pip install -e .` in `fuse_v2/fuse205` (see section 1). From then on `git pull` is all an update needs, and `submit_FUSE` can find `alex-scripts/` (it needs this to convert each finished run's pickles).
+2. **Use L40s, 8 CPUs:** FUSE leaves the GPU mostly idle (10–28% busy), so an L40 runs it as fast as an A100 and queues much sooner. Copy the new `submit_FUSE`: it asks for 8 CPUs and limits threads to 8; with 42 threads, relaxations were ~1.7× slower.
+3. **Mind `max_atoms`:** basin hopping runs in the largest whole number of formula units that fits, so `max_atoms=100` means ~84-atom cells for every step, which is slow. ~60 (3–4 formula units) is the efficient choice for exploratory runs.
+4. **Stack runs:** with the helper scripts, `--stack 4` runs 4 runs in one GPU job (~2× throughput per GPU hour; Sulis documents this kind of GPU sharing).
+5. **Pickles:** structure pickles no longer include the MACE model (were ~80 MB each, now ~1–25 KB). Finished runs convert them to `.res` automatically (`fuseall_res/`) and delete them.
+6. **Collapse guard:** relaxed structures with atoms closer than 1.5 Å are rejected (one such structure trapped a whole run). See below.
+7. **Smaller fixes:** no per-step trajectory file (`FUSE_WRITE_TRAJ=1` to turn it back on), correct force checks in `run_mace.py`, failed pool relaxations stay out of the ranking.
+
+Quick efficient setup with the helper scripts (from the folder that will hold the runs):
+```bash
+S=<path to>/FUSE-stable/fuse_v2/fuse205/alex-scripts
+$S/fuse_setup_runs.sh <Composition> $S --short --algos "nopool tperank" --iterations 300 --max-atoms 60 --gpu l40 --stack 4
+$S/fuse_submit_stack.sh 4 --flush     # after your last setup call
+```
+(edit the conda line in `$S/submit_FUSE` to your own first, see section 2)
+
 ---
 
 ## 1. Setup (one-off)
@@ -47,9 +65,11 @@ conda env create -n gnboss   -f fuse_v2/fuse205/environment-gnboss.yml
 ```bash
 conda activate FUSE_205
 cd fuse_v2/fuse205
-pip install .
+pip install -e .
 cd -
 ```
+
+Install it **editable** (`-e`): FUSE then runs straight from the repo, so `git pull` updates it, and the run scripts can find `alex-scripts/` through the install.
 
 Check it worked:
 
@@ -59,7 +79,7 @@ python -c "import fuse205, mace, chgnet, torch; print('ok', torch.__version__, t
 
 On a GPU node, `python -c "import torch; print(torch.cuda.is_available())"` should print `True`.
 
-> **If you edit the FUSE source:** re-run `pip install .` after every change, because FUSE runs from the installed copy, not from the repo. If you delete or rename a file, run `rm -rf build fuse205.egg-info` first. Otherwise the old file stays in the install.
+> With the editable install, source edits take effect on the next run. (Jobs already running keep the code they started with.)
 
 ---
 
@@ -147,7 +167,7 @@ MACE occasionally relaxes a structure into an unphysical, over-dense arrangement
 
 - Change the `source .../miniconda3/etc/profile.d/conda.sh` line to your own miniconda.
 - Check the `conda activate` line matches your env name (`FUSE_205`).
-- The account (`su007-bk-gpu`) and partition (`gpu`) are shared group settings, so leave them. Choose the GPU type with the `--gres` lines (A100 by default, L40 commented out).
+- The account (`su007-bk-gpu`) and partition (`gpu`) are shared group settings, so leave them. Choose the GPU type with the `--gres` lines (A100 by default, L40 commented out); **L40 is recommended** (same speed for FUSE, shorter queues). Keep `--cpus-per-task=8`: the script limits threads to match.
 
 ### Automatic continuation and walltime
 
@@ -248,7 +268,7 @@ Paths in the registry are relative to the folder the CSV is in, so keep the CSV 
 ```bash
 cd ~/APPS/FUSE-stable
 git pull
-conda activate FUSE_205 && cd fuse_v2/fuse205 && pip install . && cd -
 ```
+That's all with the editable install. (If you installed with plain `pip install .`, switch once: `conda activate FUSE_205 && cd fuse_v2/fuse205 && pip uninstall -y fuse205 && pip install -e . && cd -`.)
 
 Questions → Alex.
