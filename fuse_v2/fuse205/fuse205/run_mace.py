@@ -52,6 +52,10 @@ elif not os.path.isfile(MACE_model_path):
 # ranking and basin hopping. Set os.environ['FUSE_MIN_DIST'] in the input file to change it, or 0 to
 # switch it off. Default 1.5 A: catches O-O pairs at or below the O2 molecule (1.21 A) and peroxide/
 # superoxide-like pairs (1.3-1.5 A); real IGZO structures have cation-O >= ~1.8 A and O-O >= ~2.4 A.
+# relax.traj (every optimiser step, overwritten each relaxation) costs ~4% of FUSE's time on GPFS and
+# is rarely looked at; set os.environ['FUSE_WRITE_TRAJ'] = '1' in the input file to write it again.
+WRITE_TRAJ = os.environ.get('FUSE_WRITE_TRAJ', '0') == '1'
+
 MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.5'))
 print(f"Collapse guard: relaxed structures with interatomic distances < {MIN_DIST} A are rejected")
 
@@ -98,8 +102,8 @@ def run_mace(atoms):
 	atoms.calc=calc
 	ecf= FrechetCellFilter(atoms)
 	qn=FIRE(ecf)
-	traj=Trajectory("relax.traj","w",atoms)
-	qn.attach(traj)
+	if WRITE_TRAJ:
+		qn.attach(Trajectory("relax.traj","w",atoms))
 	qn.run(fmax=0.1,steps=500)
 	
 	# reject structures FIRE could not bring near a minimum (largest per-atom force, not the largest
@@ -152,8 +156,8 @@ def run_mace(atoms):
 	ecf= FrechetCellFilter(atoms)
 	qn=BFGS(ecf)
     #qn=BFGS(ecf)
-	traj=Trajectory("relax.traj","w",atoms)
-	qn.attach(traj)
+	if WRITE_TRAJ:
+		qn.attach(Trajectory("relax.traj","a",atoms))
 	qn.run(fmax=ftol,steps=500)
 	#write(j+"_after.cif",atoms)
 	
