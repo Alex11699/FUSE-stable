@@ -2,7 +2,7 @@
 # fuse_setup_runs.sh - Set up and submit FUSE runs for a given composition
 # Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>] [--algos "<list>"]
 #                             [--iterations N] [--initial-gen N] [--gn-steps N] [--zn-max N] [--time HH:MM:SS]
-#                             [--gpu l40|a100]
+#                             [--gpu l40|a100] [--max-atoms N]
 # Example: ./fuse_setup_runs.sh In6Ga2ZnO13
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --short --registry /abs/path/to/fuse_registry.csv
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --algos "tperank nopool"
@@ -26,6 +26,10 @@
 #   initial population 28-93 meV/atom, rising with run length), so short runs are ~150 structures.
 #   Good pairs: --algos "tperank nopool" (ranked gn-boss pool vs random start).
 # --iterations / --initial-gen / --gn-steps / --zn-max / --time also work for long runs.
+# --max-atoms N sets max_atoms and imax_atoms (largest cell, overall and in the initial population).
+#   This is FUSE's main cost setting: basin hopping runs in the largest whole number of formula units
+#   that fits (e.g. 6 x 14 = 84 atoms at max_atoms=100), and relaxation cost grows steeply with cell size.
+#   ~60 (3-4 formula units) suits short exploratory runs; 100 allows larger orderings in long runs.
 # --gpu l40|a100 sets the GPU type in each new run's submit_FUSE (default: whatever the template has).
 #   L40s queue much faster and run FUSE about as fast: its relaxations are CPU-bound (GPU ~10% busy).
 #
@@ -37,7 +41,7 @@ SOURCE_DIR="${2:-$PWD}"
 RUN_TYPE="long"
 REGISTRY=""
 ALGOS="tpe rand nopool"
-ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""
+ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""; MAX_ATOMS=""
 
 shift 2 2>/dev/null || shift $# 2>/dev/null
 while [[ $# -gt 0 ]]; do
@@ -51,14 +55,16 @@ while [[ $# -gt 0 ]]; do
         --zn-max)      ZN_MAX="$2";      shift 2 ;;
         --time)        WALLTIME="$2";    shift 2 ;;
         --gpu)         GPU="$2";         shift 2 ;;
+        --max-atoms)   MAX_ATOMS="$2";   shift 2 ;;
         *)          echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
 
 if [[ "$RUN_TYPE" == "short" ]]; then
-    : "${ITERATIONS:=150}" "${INITIAL_GEN:=30}" "${GN_STEPS:=1000}" "${ZN_MAX:=4}" "${WALLTIME:=36:00:00}"
+    : "${ITERATIONS:=150}" "${INITIAL_GEN:=30}" "${GN_STEPS:=1000}" "${WALLTIME:=36:00:00}"
+    [[ -z "$ZN_MAX" ]] && { ZN_MAX=4; ZN_AUTO=1; }   # default; lowered below if cells would exceed max_atoms
 fi
-for v in ITERATIONS INITIAL_GEN GN_STEPS ZN_MAX; do
+for v in ITERATIONS INITIAL_GEN GN_STEPS ZN_MAX MAX_ATOMS; do
     [[ -z "${!v}" || "${!v}" =~ ^[0-9]+$ ]] || { echo "Error: ${v} must be a whole number, got '${!v}'"; exit 1; }
 done
 case "$GPU" in
@@ -151,11 +157,21 @@ if ! grep -q "^composition={[^}]*}" "$SOURCE_DIR/mlgen_mace_input.py"; then
     echo "Error: no 'composition={...}' line found in $SOURCE_DIR/mlgen_mace_input.py"; exit 1
 fi
 
+if [[ -n "$MAX_ATOMS" ]]; then
+    fu=$(python3 -c "import re;print(sum(int(n or 1) for _,n in re.findall(r'([A-Z][a-z]?)(\d*)','$COMP')))")
+    (( MAX_ATOMS >= fu )) || { echo "Error: --max-atoms $MAX_ATOMS is smaller than one formula unit of $COMP ($fu atoms)"; exit 1; }
+    echo "max_atoms=$MAX_ATOMS: basin hopping in cells of up to $((MAX_ATOMS / fu)) formula units ($(( (MAX_ATOMS / fu) * fu )) atoms) for $COMP"
+fi
+
 # gn-boss silently keeps the template's compound for any formula-unit count over max_atoms,
 # so refuse a --zn-max that would go past it
 if [[ -n "$ZN_MAX" ]]; then
     fu_atoms=$(python3 -c "import re;print(sum(int(n or 1) for _,n in re.findall(r'([A-Z][a-z]?)(\d*)','$COMP')))")
-    max_atoms=$(sed -n 's/^max_atoms=\([0-9]*\).*/\1/p' "$SOURCE_DIR/mlgen_mace_input.py")
+    max_atoms=${MAX_ATOMS:-$(sed -n 's/^max_atoms=\([0-9]*\).*/\1/p' "$SOURCE_DIR/mlgen_mace_input.py")}
+    if [[ -n "$max_atoms" && -n "$ZN_AUTO" ]] && (( ZN_MAX * fu_atoms > max_atoms )); then
+        ZN_MAX=$(( max_atoms / fu_atoms ))
+        echo "gn-boss cells limited to $ZN_MAX formula units ($((ZN_MAX * fu_atoms)) atoms) to stay within max_atoms=$max_atoms"
+    fi
     if [[ -n "$max_atoms" ]] && (( ZN_MAX * fu_atoms > max_atoms )); then
         echo "Error: --zn-max $ZN_MAX gives $((ZN_MAX * fu_atoms)) atoms for $COMP, over max_atoms=$max_atoms. Use --zn-max $((max_atoms / fu_atoms)) or less."; exit 1
     fi
@@ -268,6 +284,7 @@ for algo in $ALGOS; do
             grep -q "^$2=$3\b" "$1" || { echo "Error: could not set $2=$3 in $1"; exit 1; }
             done_+=" $2=$3"
         }
+        [[ -n "$MAX_ATOMS" ]]   && set_num "$f" max_atoms "$MAX_ATOMS" && set_num "$f" imax_atoms "$MAX_ATOMS"
         [[ -n "$ITERATIONS" ]]  && set_num "$f" iterations "$ITERATIONS"
         [[ -n "$INITIAL_GEN" ]] && set_num "$f" initial_gen "$INITIAL_GEN"
         if [[ "$algo" != nopool ]]; then
