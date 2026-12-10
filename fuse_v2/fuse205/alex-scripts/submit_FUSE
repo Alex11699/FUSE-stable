@@ -30,7 +30,7 @@ KEEP_PICKLES=0
 # CPU threads for torch/numpy. FUSE's relaxations are small: with all 42 cores, threads contend and a
 # relaxation took ~2x longer (benchmark Dec 2026: 42 threads 132 s, 1-16 threads ~80 s for the same
 # 12 relaxations). 8 CPUs also lets the job fit into gaps on the GPU nodes.
-THREADS=${SLURM_CPUS_PER_TASK:-8}
+THREADS=${FUSE_THREADS:-${SLURM_CPUS_PER_TASK:-8}}   # FUSE_THREADS is set when runs are stacked in one job
 export OMP_NUM_THREADS=$THREADS MKL_NUM_THREADS=$THREADS OPENBLAS_NUM_THREADS=$THREADS
 
 module purge  # Clears all loaded modules

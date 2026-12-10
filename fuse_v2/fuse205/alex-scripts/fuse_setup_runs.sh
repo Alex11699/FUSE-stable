@@ -2,7 +2,7 @@
 # fuse_setup_runs.sh - Set up and submit FUSE runs for a given composition
 # Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>] [--algos "<list>"]
 #                             [--iterations N] [--initial-gen N] [--gn-steps N] [--zn-max N] [--time HH:MM:SS]
-#                             [--gpu l40|a100] [--max-atoms N]
+#                             [--gpu l40|a100] [--max-atoms N] [--stack N]
 # Example: ./fuse_setup_runs.sh In6Ga2ZnO13
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --short --registry /abs/path/to/fuse_registry.csv
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --algos "tperank nopool"
@@ -30,6 +30,11 @@
 #   This is FUSE's main cost setting: basin hopping runs in the largest whole number of formula units
 #   that fits (e.g. 6 x 14 = 84 atoms at max_atoms=100), and relaxation cost grows steeply with cell size.
 #   ~60 (3-4 formula units) suits short exploratory runs; 100 allows larger orderings in long runs.
+# --stack N: don't submit each run as its own job; queue it in ./.fuse_stack_queue, and submit every
+#   full group of N queued runs as ONE GPU job (fuse_submit_stack.sh + fuse_stack_runner.sh), each run
+#   with 8 CPU threads. Groups can mix compositions. After the last setup call, submit the leftovers
+#   with: fuse_submit_stack.sh N --flush. Best with single-job runs (--short). Registry rows are
+#   'queued_stack' until their group is submitted, then 'running' with the shared job ID.
 # --gpu l40|a100 sets the GPU type in each new run's submit_FUSE (default: whatever the template has).
 #   L40s queue much faster and run FUSE about as fast: its relaxations are CPU-bound (GPU ~10% busy).
 #
@@ -41,7 +46,7 @@ SOURCE_DIR="${2:-$PWD}"
 RUN_TYPE="long"
 REGISTRY=""
 ALGOS="tpe rand nopool"
-ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""; MAX_ATOMS=""
+ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""; MAX_ATOMS=""; STACK=""
 
 shift 2 2>/dev/null || shift $# 2>/dev/null
 while [[ $# -gt 0 ]]; do
@@ -56,6 +61,7 @@ while [[ $# -gt 0 ]]; do
         --time)        WALLTIME="$2";    shift 2 ;;
         --gpu)         GPU="$2";         shift 2 ;;
         --max-atoms)   MAX_ATOMS="$2";   shift 2 ;;
+        --stack)       STACK="$2";       shift 2 ;;
         *)          echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -64,7 +70,7 @@ if [[ "$RUN_TYPE" == "short" ]]; then
     : "${ITERATIONS:=150}" "${INITIAL_GEN:=30}" "${GN_STEPS:=1000}" "${WALLTIME:=36:00:00}"
     [[ -z "$ZN_MAX" ]] && { ZN_MAX=4; ZN_AUTO=1; }   # default; lowered below if cells would exceed max_atoms
 fi
-for v in ITERATIONS INITIAL_GEN GN_STEPS ZN_MAX MAX_ATOMS; do
+for v in ITERATIONS INITIAL_GEN GN_STEPS ZN_MAX MAX_ATOMS STACK; do
     [[ -z "${!v}" || "${!v}" =~ ^[0-9]+$ ]] || { echo "Error: ${v} must be a whole number, got '${!v}'"; exit 1; }
 done
 case "$GPU" in
@@ -306,21 +312,34 @@ for algo in $ALGOS; do
 
     for dir in "$primary" "$secondary"; do
         [[ -z "${NEW_DIR[$dir]}" ]] && continue
-        job_id=$(cd "$COMP/$dir" && sbatch submit_FUSE | awk '{print $NF}')
-        echo "  $dir: submitted job $job_id"
+        rel_path=""
+        [[ -n "$REGISTRY" && -f "$REGISTRY" ]] && rel_path=$(get_rel_path "$PWD/$COMP/$dir")
+        if [[ -n "$STACK" ]]; then
+            echo "$PWD/$COMP/$dir|${REGISTRY:+$(realpath "$REGISTRY")}|$rel_path" >> "$PWD/.fuse_stack_queue"
+            job_id="pending"; status="queued_stack"
+            echo "  $dir: queued for a stacked job"
+        else
+            job_id=$(cd "$COMP/$dir" && sbatch submit_FUSE | awk '{print $NF}')
+            status="running"
+            echo "  $dir: submitted job $job_id"
+        fi
 
         # Append to registry if provided
         if [[ -n "$REGISTRY" && -f "$REGISTRY" ]]; then
             label="${PRIMARY_LABEL[$algo]}"
             [[ "$dir" == "$secondary" ]] && label="${SECONDARY_LABEL[$algo]}"
             raw_n="${label//s/}"
-            rel_path=$(get_rel_path "$PWD/$COMP/$dir")
-            echo "${COMP},${algo},${raw_n},${label},${RUN_TYPE},${rel_path},running,${job_id},N/A,N/A,N/A,N/A" >> "$REGISTRY"
+            echo "${COMP},${algo},${raw_n},${label},${RUN_TYPE},${rel_path},${status},${job_id},N/A,N/A,N/A,N/A" >> "$REGISTRY"
             echo "  $dir: appended to registry"
         fi
     done
 done
 
 echo ""
-echo "All runs submitted for $COMP (type: $RUN_TYPE)"
+if [[ -n "$STACK" ]]; then
+    echo "Runs for $COMP queued (type: $RUN_TYPE); submitting any full groups of $STACK:"
+    bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fuse_submit_stack.sh" "$STACK" --queue "$PWD/.fuse_stack_queue"
+else
+    echo "All runs submitted for $COMP (type: $RUN_TYPE)"
+fi
 [[ -n "$REGISTRY" ]] && echo "Registry updated: $REGISTRY"
