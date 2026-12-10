@@ -4,7 +4,7 @@
 #SBATCH --job-name=FUSE
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=42
+#SBATCH --cpus-per-task=8
 #SBATCH --mem-per-cpu=3700
 #SBATCH --gres=gpu:ampere_a100:1
 ##SBATCH --gres=gpu:lovelace_l40:1
@@ -27,6 +27,11 @@ MAX_CONT=4
 # (or structures.zip) is written as a small .res file to ./fuseall_res/ and the pickles are
 # deleted (they are only needed while the run is going). KEEP_PICKLES=1 keeps them.
 KEEP_PICKLES=0
+# CPU threads for torch/numpy. FUSE's relaxations are small: with all 42 cores, threads contend and a
+# relaxation took ~2x longer (benchmark Dec 2026: 42 threads 132 s, 1-16 threads ~80 s for the same
+# 12 relaxations). 8 CPUs also lets the job fit into gaps on the GPU nodes.
+THREADS=${SLURM_CPUS_PER_TASK:-8}
+export OMP_NUM_THREADS=$THREADS MKL_NUM_THREADS=$THREADS OPENBLAS_NUM_THREADS=$THREADS
 
 module purge  # Clears all loaded modules
 
