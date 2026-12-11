@@ -47,16 +47,15 @@ if MACE_model_path is None:
 elif not os.path.isfile(MACE_model_path):
 	raise FileNotFoundError(f"MACE_MODEL is set but the file does not exist: {MACE_model_path}")
 # Collapse guard: a relaxed structure with any two atoms closer than this (Angstrom) is treated as a
-# failed relaxation (energy 1e20, converged=False). MACE can relax some structures into unphysical,
-# far-too-dense arrangements with energies ~1 eV/atom below anything real; these then win the pool
-# ranking and basin hopping. Set os.environ['FUSE_MIN_DIST'] in the input file to change it, or 0 to
-# switch it off. Default 1.5 A: catches O-O pairs at or below the O2 molecule (1.21 A) and peroxide/
-# superoxide-like pairs (1.3-1.5 A); real IGZO structures have cation-O >= ~1.8 A and O-O >= ~2.4 A.
-# relax.traj (every optimiser step, overwritten each relaxation) costs ~4% of FUSE's time on GPFS and
-# is rarely looked at; set os.environ['FUSE_WRITE_TRAJ'] = '1' in the input file to write it again.
-WRITE_TRAJ = os.environ.get('FUSE_WRITE_TRAJ', '0') == '1'
-
-MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.5'))
+# failed relaxation (energy 1e20). Default 1.0 A: shorter than any real bond between the elements FUSE is
+# used for here (O-O in O2 is 1.21 A, cation-O >~1.8 A), so it only removes model failures and does not
+# filter chemistry. (A MACE collapse seen in Dec 2026 had O-O at 1.01 A, ~1 eV/atom too low; with 1.0 A
+# such a case is caught afterwards by fuse_bh_curves.py / the hull's --pin warnings, not here.)
+# Superoxide/peroxide-like O-O pairs (1.0-1.6 A) are kept but noted in the output ('Relax note').
+# Set os.environ['FUSE_MIN_DIST'] in the input file to change it, or '0' to switch it off; systems with
+# hydrogen need it lower or off (O-H is 0.96 A).
+MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.0'))
+OO_NOTE = 1.6   # O-O pairs shorter than this (and not rejected) are reported, not rejected
 print(f"Collapse guard: relaxed structures with interatomic distances < {MIN_DIST} A are rejected")
 
 # Optional energy floor (eV/atom): relaxed energies below it count as failed. Off unless set, because a
@@ -70,6 +69,15 @@ def _too_close(atoms):
 	from ase.neighborlist import neighbor_list
 	d = neighbor_list('d', atoms, MIN_DIST)
 	return float(d.min()) if len(d) else None
+
+def _short_oo(atoms):
+	from ase.neighborlist import neighbor_list
+	if 'O' not in atoms.get_chemical_symbols():
+		return None
+	i, j, d = neighbor_list('ijd', atoms, OO_NOTE)
+	sym = atoms.get_chemical_symbols()
+	oo = [x for a, b, x in zip(i, j, d) if sym[a] == 'O' and sym[b] == 'O']
+	return float(min(oo)) if oo else None
 
 def _max_force(atoms):
 	import numpy as np
@@ -189,5 +197,8 @@ def run_mace(atoms):
 		print(f"Relax outcome: bfgs_unconverged (max force {fmax_final:.2f} eV/A, E = {epa:.3f} eV/atom)")
 		return atoms,1.e20,False
 
-	print(f"Relax outcome: ok (E = {epa:.3f} eV/atom)")
+	doo = _short_oo(atoms)
+	if doo is not None:
+		print(f"Relax note: O-O pair {doo:.2f} A (superoxide/peroxide-like), kept")
+	print(f"Relax outcome: ok (E = {epa:.3f} eV/atom)" + (f" [O-O {doo:.2f} A]" if doo is not None else ""))
 	return atoms,energy,True

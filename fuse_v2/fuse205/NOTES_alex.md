@@ -14,7 +14,7 @@ This branch is upstream [lrcfmd/FUSE-stable](https://github.com/lrcfmd/FUSE-stab
 3. **Mind `max_atoms`:** basin hopping runs in the largest whole number of formula units that fits, so `max_atoms=100` means ~84-atom cells for every step, which is slow. ~60 (3–4 formula units) is the efficient choice for exploratory runs.
 4. **Stack runs:** with the helper scripts, `--stack 4` runs 4 runs in one GPU job (~2× throughput per GPU hour; Sulis documents this kind of GPU sharing).
 5. **Pickles:** structure pickles no longer include the MACE model (were ~80 MB each, now ~1–25 KB). Finished runs convert them to `.res` automatically (`fuseall_res/`) and delete them.
-6. **Collapse guard:** relaxed structures with atoms closer than 1.5 Å are rejected (one such structure trapped a whole run). See below.
+6. **Collapse guard and failed relaxations:** relaxations that don't converge now count as failed, so a MACE runaway can't become the global minimum; atoms closer than 1.0 Å count as failed too; O–O pairs of 1.0–1.6 Å are kept and noted. See below.
 7. **Smaller fixes:** no per-step trajectory file (`FUSE_WRITE_TRAJ=1` to turn it back on), correct force checks in `run_mace.py`, failed pool relaxations stay out of the ranking.
 
 Quick efficient setup with the helper scripts (from the folder that will hold the runs):
@@ -161,11 +161,13 @@ os.environ['MACE_MODEL']='/path/to/mace-omat-0-medium.model'
 
 ### Collapse guard
 
-MACE occasionally relaxes a structure into an unphysical, over-dense arrangement whose energy is ~1 eV/atom below anything real (seen at InGa₃Zn₂O₈: −6.55 vs −5.43 eV/atom). Such a structure wins the pool ranking and then traps basin hopping. `run_mace.py` therefore rejects any relaxed structure with two atoms closer than 1.5 Å (the collapsed InGa₃Zn₂O₈ structure had an O–O pair at 1.01 Å), treating it as a failed relaxation (energy 1e20). This covers pool ranking and basin hopping. To change the threshold, add `os.environ['FUSE_MIN_DIST'] = '1.4'` near the top of `mlgen_mace_input.py` (`'0'` switches it off).
+`run_mace.py` rejects any relaxed structure with two atoms closer than **1.0 Å** (treated as a failed relaxation). That is shorter than any real bond between the elements involved (O–O in O₂ is 1.21 Å), so it only removes model failures and doesn't filter chemistry. Superoxide/peroxide-like O–O pairs (1.0–1.6 Å) are **kept** and reported as `Relax note: O-O pair ...`; count them with `grep -c "Relax note" slurm-*.out`. Change the threshold with `os.environ['FUSE_MIN_DIST']` in `mlgen_mace_input.py` (`'0'` turns it off; systems with hydrogen need it lower or off, O–H is 0.96 Å).
+
+A MACE collapse seen in December 2026 (O–O at 1.01 Å, ~1 eV/atom too low) passes a 1.0 Å guard; such cases are caught afterwards by `fuse_bh_curves.py` (runs far below other runs of the same composition) and the hull's `--pin` warnings.
 
 ### How each relaxation ends
 
-`run_mace.py` prints one `Relax outcome:` line per relaxation: `ok`, `fire_unconverged` (FIRE could not get the largest force below 0.5 eV/Å in 500 steps), `bfgs_unconverged` (BFGS used its 500 steps without reaching 0.05 eV/Å), `collapse` (collapse guard) or `energy_floor` (below `FUSE_MIN_EPA`). Everything except `ok` counts as a failed relaxation (energy 1e20), so it can never become the current or global minimum. Count them with `grep -h "Relax outcome" slurm-*.out | awk '{print $3}' | sort | uniq -c`. Optional backstop: `os.environ['FUSE_MIN_EPA'] = '-8'` (eV/atom; chemistry-dependent, -8 suits In-Ga-Zn-O) or `fuse_setup_runs.sh --min-epa -8`.
+`run_mace.py` prints one `Relax outcome:` line per relaxation: `ok`, `fire_unconverged` (FIRE could not get the largest force below 0.5 eV/Å in 500 steps), `bfgs_unconverged` (BFGS used its 500 steps without reaching 0.05 eV/Å), `collapse` (atoms closer than the collapse guard) or `energy_floor` (below `FUSE_MIN_EPA`). Everything except `ok` counts as a failed relaxation (energy 1e20), so it can never become the current or global minimum. Count them with `grep -h "Relax outcome" slurm-*.out | awk '{print $3}' | sort | uniq -c`. Optional backstop: `os.environ['FUSE_MIN_EPA'] = '-8'` (eV/atom; chemistry-dependent, -8 suits In-Ga-Zn-O) or `fuse_setup_runs.sh --min-epa -8`.
 
 ### Edit `submit_FUSE`
 
