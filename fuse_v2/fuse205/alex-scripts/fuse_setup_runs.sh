@@ -2,7 +2,7 @@
 # fuse_setup_runs.sh - Set up and submit FUSE runs for a given composition
 # Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>] [--algos "<list>"]
 #                             [--iterations N] [--initial-gen N] [--gn-steps N] [--zn-max N] [--time HH:MM:SS]
-#                             [--gpu l40|a100] [--max-atoms N] [--stack N]
+#                             [--gpu l40|a100] [--max-atoms N] [--stack N] [--min-epa E]
 # Example: ./fuse_setup_runs.sh In6Ga2ZnO13
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --short --registry /abs/path/to/fuse_registry.csv
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --algos "tperank nopool"
@@ -35,6 +35,8 @@
 #   with 8 CPU threads. Groups can mix compositions. After the last setup call, submit the leftovers
 #   with: fuse_submit_stack.sh N --flush. Best with single-job runs (--short). Registry rows are
 #   'queued_stack' until their group is submitted, then 'running' with the shared job ID.
+# --min-epa E: relaxed energies below E eV/atom count as failed (FUSE_MIN_EPA in run_mace.py), a
+#   backstop against MACE runaways. -8 suits In-Ga-Zn-O (real structures ~ -4 to -6 eV/atom).
 # --gpu l40|a100 sets the GPU type in each new run's submit_FUSE (default: whatever the template has).
 #   L40s queue much faster and run FUSE about as fast: its relaxations are CPU-bound (GPU ~10% busy).
 #
@@ -46,7 +48,7 @@ SOURCE_DIR="${2:-$PWD}"
 RUN_TYPE="long"
 REGISTRY=""
 ALGOS="tpe rand nopool"
-ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""; MAX_ATOMS=""; STACK=""
+ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""; MAX_ATOMS=""; STACK=""; MIN_EPA=""
 
 shift 2 2>/dev/null || shift $# 2>/dev/null
 while [[ $# -gt 0 ]]; do
@@ -62,6 +64,7 @@ while [[ $# -gt 0 ]]; do
         --gpu)         GPU="$2";         shift 2 ;;
         --max-atoms)   MAX_ATOMS="$2";   shift 2 ;;
         --stack)       STACK="$2";       shift 2 ;;
+        --min-epa)     MIN_EPA="$2";     shift 2 ;;
         *)          echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -73,6 +76,7 @@ fi
 for v in ITERATIONS INITIAL_GEN GN_STEPS ZN_MAX MAX_ATOMS STACK; do
     [[ -z "${!v}" || "${!v}" =~ ^[0-9]+$ ]] || { echo "Error: ${v} must be a whole number, got '${!v}'"; exit 1; }
 done
+[[ -z "$MIN_EPA" || "$MIN_EPA" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { echo "Error: --min-epa must be a number (eV/atom), got '$MIN_EPA'"; exit 1; }
 case "$GPU" in
     "") GRES="" ;;
     l40|L40)   GRES="lovelace_l40" ;;
@@ -290,6 +294,12 @@ for algo in $ALGOS; do
             grep -q "^$2=$3\b" "$1" || { echo "Error: could not set $2=$3 in $1"; exit 1; }
             done_+=" $2=$3"
         }
+        if [[ -n "$MIN_EPA" ]]; then
+            sed -i "/^#*os.environ\['FUSE_MIN_EPA'\]/d" "$f"
+            sed -i "0,/^import os/s//import os\nos.environ['FUSE_MIN_EPA']='$MIN_EPA'   # set by fuse_setup_runs.sh --min-epa/" "$f"
+            grep -q "^os.environ\['FUSE_MIN_EPA'\]='$MIN_EPA'" "$f" || { echo "Error: could not set FUSE_MIN_EPA in $f"; exit 1; }
+            done_+=" FUSE_MIN_EPA=$MIN_EPA"
+        fi
         [[ -n "$MAX_ATOMS" ]]   && set_num "$f" max_atoms "$MAX_ATOMS" && set_num "$f" imax_atoms "$MAX_ATOMS"
         [[ -n "$ITERATIONS" ]]  && set_num "$f" iterations "$ITERATIONS"
         [[ -n "$INITIAL_GEN" ]] && set_num "$f" initial_gen "$INITIAL_GEN"

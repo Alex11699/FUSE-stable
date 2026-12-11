@@ -163,6 +163,10 @@ os.environ['MACE_MODEL']='/path/to/mace-omat-0-medium.model'
 
 MACE occasionally relaxes a structure into an unphysical, over-dense arrangement whose energy is ~1 eV/atom below anything real (seen at InGa₃Zn₂O₈: −6.55 vs −5.43 eV/atom). Such a structure wins the pool ranking and then traps basin hopping. `run_mace.py` therefore rejects any relaxed structure with two atoms closer than 1.5 Å (the collapsed InGa₃Zn₂O₈ structure had an O–O pair at 1.01 Å), treating it as a failed relaxation (energy 1e20). This covers pool ranking and basin hopping. To change the threshold, add `os.environ['FUSE_MIN_DIST'] = '1.4'` near the top of `mlgen_mace_input.py` (`'0'` switches it off).
 
+### How each relaxation ends
+
+`run_mace.py` prints one `Relax outcome:` line per relaxation: `ok`, `fire_unconverged` (FIRE could not get the largest force below 0.5 eV/Å in 500 steps), `bfgs_unconverged` (BFGS used its 500 steps without reaching 0.05 eV/Å), `collapse` (collapse guard) or `energy_floor` (below `FUSE_MIN_EPA`). Everything except `ok` counts as a failed relaxation (energy 1e20), so it can never become the current or global minimum. Count them with `grep -h "Relax outcome" slurm-*.out | awk '{print $3}' | sort | uniq -c`. Optional backstop: `os.environ['FUSE_MIN_EPA'] = '-8'` (eV/atom; chemistry-dependent, -8 suits In-Ga-Zn-O) or `fuse_setup_runs.sh --min-epa -8`.
+
 ### Edit `submit_FUSE`
 
 - Change the `source .../miniconda3/etc/profile.d/conda.sh` line to your own miniconda.

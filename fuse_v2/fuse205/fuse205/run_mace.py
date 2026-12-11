@@ -59,6 +59,11 @@ WRITE_TRAJ = os.environ.get('FUSE_WRITE_TRAJ', '0') == '1'
 MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.5'))
 print(f"Collapse guard: relaxed structures with interatomic distances < {MIN_DIST} A are rejected")
 
+# Optional energy floor (eV/atom): relaxed energies below it count as failed. Off unless set, because a
+# sensible value depends on the chemistry. For In-Ga-Zn-O with MACE-OMAT, real structures sit around
+# -4 to -6 eV/atom, so os.environ['FUSE_MIN_EPA'] = '-8' is a safe backstop there.
+MIN_EPA = float(os.environ['FUSE_MIN_EPA']) if os.environ.get('FUSE_MIN_EPA') else None
+
 def _too_close(atoms):
 	if MIN_DIST <= 0:
 		return None
@@ -106,10 +111,14 @@ def run_mace(atoms):
 		qn.attach(Trajectory("relax.traj","w",atoms))
 	qn.run(fmax=0.1,steps=500)
 	
-	# reject structures FIRE could not bring near a minimum (largest per-atom force, not the largest
-	# signed component, and return an energy: this used to raise NameError on an undefined 'energy')
-	if _max_force(atoms) >= 0.5:
-		return atoms,atoms.get_potential_energy(),False
+	# reject structures FIRE could not bring near a minimum. They count as FAILED (energy 1e20), as in
+	# the original code (where this branch raised NameError, which FUSE caught as a failure). Returning
+	# their real energy let runaway relaxations (-10 to -32 eV/atom) become global minima (Dec 2026).
+	fmax_fire = _max_force(atoms)
+	if fmax_fire >= 0.5:
+		print(f"Relax outcome: fire_unconverged (max force {fmax_fire:.2f} eV/A, "
+		      f"E = {atoms.get_potential_energy()/len(atoms):.3f} eV/atom)")
+		return atoms,1.e20,False
 
 	try:	
 		lattice,positions,numbers=spglib.standardize_cell(atoms,symprec=1.e-5)
@@ -153,6 +162,7 @@ def run_mace(atoms):
 #	dyn.run(steps)
 	
 	#part 3, relax the full structure
+	atoms.calc=calc   # spglib's standardised copy (if made) has no calculator
 	ecf= FrechetCellFilter(atoms)
 	qn=BFGS(ecf)
     #qn=BFGS(ecf)
@@ -162,12 +172,22 @@ def run_mace(atoms):
 	#write(j+"_after.cif",atoms)
 	
 	energy=atoms.get_potential_energy()
-	converged = _max_force(atoms) <= ftol*1.2
+	fmax_final = _max_force(atoms)
+	epa = energy/len(atoms)
 
 	dmin = _too_close(atoms)
 	if dmin is not None:
 		print(f"Collapse guard: rejected {atoms.get_chemical_formula()} (shortest distance {dmin:.2f} A, "
-		      f"E = {energy/len(atoms):.3f} eV/atom)")
+		      f"E = {epa:.3f} eV/atom)")
+		print("Relax outcome: collapse")
+		return atoms,1.e20,False
+	if MIN_EPA is not None and epa < MIN_EPA:
+		print(f"Relax outcome: energy_floor (E = {epa:.3f} eV/atom < FUSE_MIN_EPA = {MIN_EPA})")
+		return atoms,1.e20,False
+	if fmax_final > ftol*1.2:
+		# BFGS used its 500 steps without converging: failed, so an unrelaxed structure can't win
+		print(f"Relax outcome: bfgs_unconverged (max force {fmax_final:.2f} eV/A, E = {epa:.3f} eV/atom)")
 		return atoms,1.e20,False
 
-	return atoms,energy,converged
+	print(f"Relax outcome: ok (E = {epa:.3f} eV/atom)")
+	return atoms,energy,True

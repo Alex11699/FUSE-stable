@@ -11,6 +11,9 @@ os.environ['GNBOSS_TEMP']='/home/m/msrbzq/APPS/FUSE-stable/fuse_v2/gnboss_templa
 os.environ['SPP_PATH']='/home/m/msrbzq/APPS/FUSE-stable/fuse_v2/SPP/'
 # MACE model file for ctype/ranking='mace'. Optional: if unset, the first ~/mace_models/*omat*.model is used.
 #os.environ['MACE_MODEL']='/path/to/mace-model.model'
+# Relaxed energies below this (eV/atom) count as failed: a backstop against MACE runaways. Chemistry-dependent,
+# so off by default; for In-Ga-Zn-O (real structures ~ -4 to -6 eV/atom) use -8. fuse_setup_runs.sh --min-epa sets it.
+#os.environ['FUSE_MIN_EPA']='-8'
 
 from fuse205.all import *
 
