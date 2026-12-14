@@ -54,6 +54,10 @@ elif not os.path.isfile(MACE_model_path):
 # Superoxide/peroxide-like O-O pairs (1.0-1.6 A) are kept but noted in the output ('Relax note').
 # Set os.environ['FUSE_MIN_DIST'] in the input file to change it, or '0' to switch it off; systems with
 # hydrogen need it lower or off (O-H is 0.96 A).
+# relax.traj (every optimiser step) costs ~4% of FUSE's time on GPFS and is rarely looked at;
+# set os.environ['FUSE_WRITE_TRAJ'] = '1' in the input file to write it again.
+WRITE_TRAJ = os.environ.get('FUSE_WRITE_TRAJ', '0') == '1'
+
 MIN_DIST = float(os.environ.get('FUSE_MIN_DIST', '1.0'))
 OO_NOTE = 1.6   # O-O pairs shorter than this (and not rejected) are reported, not rejected
 print(f"Collapse guard: relaxed structures with interatomic distances < {MIN_DIST} A are rejected")
