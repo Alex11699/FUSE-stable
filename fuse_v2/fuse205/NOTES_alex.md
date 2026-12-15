@@ -13,7 +13,7 @@ This branch is upstream [lrcfmd/FUSE-stable](https://github.com/lrcfmd/FUSE-stab
 2. **Use L40s, 8 CPUs:** FUSE leaves the GPU mostly idle (10–28% busy), so an L40 runs it as fast as an A100 and queues much sooner. Copy the new `submit_FUSE`: it asks for 8 CPUs and limits threads to 8; with 42 threads, relaxations were ~1.7× slower.
 3. **Mind `max_atoms`:** basin hopping runs in the largest whole number of formula units that fits, so `max_atoms=100` means ~84-atom cells for every step, which is slow. ~60 (3–4 formula units) is the efficient choice for exploratory runs.
 4. **Stack runs:** with the helper scripts, `--stack 4` runs 4 runs in one GPU job (~2× throughput per GPU hour; Sulis documents this kind of GPU sharing).
-5. **Pickles:** structure pickles no longer include the MACE model (were ~80 MB each, now ~1–25 KB). Finished runs convert them to `.res` automatically (`fuseall_res/`) and delete them.
+5. **Pickles:** structure pickles no longer include the MACE model (were ~80 MB each, now ~1–25 KB). Finished runs convert them to `.res` automatically (`fuseall_res/`) and keep them, so a run can be extended later.
 6. **Collapse guard and failed relaxations:** relaxations that don't converge now count as failed, so a MACE runaway can't become the global minimum; atoms closer than 1.0 Å count as failed too; O–O pairs of 1.0–1.6 Å are kept and noted. See below.
 7. **Smaller fixes:** no per-step trajectory file (`FUSE_WRITE_TRAJ=1` to turn it back on), correct force checks in `run_mace.py`, failed pool relaxations stay out of the ranking.
 
@@ -188,7 +188,7 @@ When FUSE finishes its `iterations` without converging (no new global minimum fo
 | `limit` | stopped after `MAX_CONT` continuations, **not converged** | `complete` |
 | `failed <code>` | FUSE exited with an error; not resubmitted | `failed` |
 
-**At the end of a finished run** (`converged` or `limit`), `submit_FUSE` runs `alex-scripts/fuse_pickles_to_res.py`: every structure the run relaxed (`structures/*.p`, or inside `structures.zip`) is written as a small `.res` file with its energy to `<run>/fuseall_res/`, and the pickles are deleted. Set `KEEP_PICKLES=1` at the top of `submit_FUSE` to keep them. The script is found through the FUSE install, or set `FUSE_SCRIPTS=/path/to/scripts` in your environment. While a run is going it needs its pickles, so don't delete them by hand.
+**At the end of a finished run** (`converged` or `limit`), `submit_FUSE` runs `alex-scripts/fuse_pickles_to_res.py`: every structure the run relaxed (`structures/*.p`, or inside `structures.zip`) is written as a small `.res` file with its energy to `<run>/fuseall_res/`, and the pickles are **kept** (they're only ~1–25 KB each now, and FUSE needs them to extend a finished run). Set `KEEP_PICKLES=0` at the top of `submit_FUSE` to delete them after conversion. The script is found through the FUSE install, or set `FUSE_SCRIPTS=/path/to/scripts` in your environment. While a run is going it needs its pickles, so don't delete them by hand.
 
 A job killed by the walltime can't resubmit itself; `fuse_update_registry.py` marks it `timeout`. From the second job on, `restart=True` is already set, so you can just `sbatch submit_FUSE` again in that directory. `fuse_update_registry.py` takes the energy from the latest job and sums `time_taken` over all jobs.
 
@@ -206,7 +206,7 @@ A finished run directory contains, among other things:
 - `global_minimum.cif`: the lowest-energy structure found
 - `log_file.csv`, `output.txt`: progress and energies
 - `restart/`, `backup/`, `*.p`: state needed to continue the run
-- `structures/I-*.p`, `S-*.p`: every relaxed structure (initial population, then basin-hopping steps). Needed while the run is going; converted and deleted at the end (see above)
+- `structures/I-*.p`, `S-*.p`: every relaxed structure (initial population, then basin-hopping steps). Converted to `.res` at the end and kept, so the run can be extended (see above)
 - `fuseall_res/`: those structures as `.res` files, named `<comp>_<run>_fuseall_<I|S>-<n>.res`. They appear as **FUSE-all** in the hull scripts
 - `bondtable.npz`: FUSE generates this itself at the start of the run, so you don't need to supply it
 

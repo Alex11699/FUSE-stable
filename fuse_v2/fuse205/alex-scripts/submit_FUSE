@@ -24,9 +24,10 @@
 # the second job on).
 MAX_CONT=4
 # When the run is finished (converged or limit), every relaxed structure in structures/*.p
-# (or structures.zip) is written as a small .res file to ./fuseall_res/ and the pickles are
-# deleted (they are only needed while the run is going). KEEP_PICKLES=1 keeps them.
-KEEP_PICKLES=0
+# (or structures.zip) is written as a small .res file to ./fuseall_res/. The pickles are KEPT by
+# default: they are only ~1-25 KB each now (no MACE model inside), and FUSE needs them to extend a
+# finished run (structure numbering, current structure). KEEP_PICKLES=0 deletes them after conversion.
+KEEP_PICKLES=1
 # CPU threads for torch/numpy. FUSE's relaxations are small: with all 42 cores, threads contend and a
 # relaxation took ~2x longer (benchmark Dec 2026: 42 threads 132 s, 1-16 threads ~80 s for the same
 # 12 relaxations). 8 CPUs also lets the job fit into gaps on the GPU nodes.
