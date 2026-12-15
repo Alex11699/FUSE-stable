@@ -24,7 +24,7 @@ def run_type(label):
     first = label.split('-cont')[0]
     if re.search(r'-s\d+$', first):
         return 'short'
-    if re.fullmatch(r'(pso|rand|tpe|tperank|randrank|nopool|sample)(-\d+)?', first):
+    if re.fullmatch(r'(pso|rand|tpe|tperank|randrank|nopool|sample|seeded)(-\d+)?', first):
         return 'long'
     return 'other'
 

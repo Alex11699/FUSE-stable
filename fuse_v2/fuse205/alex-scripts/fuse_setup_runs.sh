@@ -2,7 +2,7 @@
 # fuse_setup_runs.sh - Set up and submit FUSE runs for a given composition
 # Usage: ./fuse_setup_runs.sh <composition> [source_dir] [--short] [--registry <path>] [--algos "<list>"]
 #                             [--iterations N] [--initial-gen N] [--gn-steps N] [--zn-max N] [--time HH:MM:SS]
-#                             [--gpu l40|a100] [--max-atoms N] [--stack N] [--min-epa E]
+#                             [--gpu l40|a100] [--max-atoms N] [--stack N] [--min-epa E] [--seed <pile>]
 # Example: ./fuse_setup_runs.sh In6Ga2ZnO13
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --short --registry /abs/path/to/fuse_registry.csv
 #          ./fuse_setup_runs.sh In6Ga2ZnO13 /path/to/source --algos "tperank nopool"
@@ -14,6 +14,12 @@
 #   randrank  as rand, ranked draw
 #   nopool    no gn-boss; FUSE builds the whole initial population itself
 #             (this is what the old 'pso' runs actually did: gn-boss's PSO mode crashes)
+#   seeded    starts from YOUR structures instead of a gn-boss pool: needs --seed <pile> (a folder made by
+#             fuse_seed_pile.py, one sub-folder per composition). The composition's structures that fit
+#             max_atoms are copied as CIFs into the run's reference_structures/, ranked by MACE (cheap:
+#             they are already relaxed), and the lowest initial_gen start the run; the rest stay available
+#             to move 14. Sets generate_gn_boss_structures=False, clear_previous_structures=False
+#             (otherwise FUSE would wipe reference_structures/ at start) and pull_spp_rank=True.
 #   sample    wide random sampling, not a search: no gn-boss, initial_gen=300 random structures,
 #             all relaxed and kept (iterations=300, so no basin hopping), one job (MAX_CONT=0).
 #             Every relaxed structure ends up in <run>/fuseall_res/*.res for the hull.
@@ -48,7 +54,7 @@ SOURCE_DIR="${2:-$PWD}"
 RUN_TYPE="long"
 REGISTRY=""
 ALGOS="tpe rand nopool"
-ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""; MAX_ATOMS=""; STACK=""; MIN_EPA=""
+ITERATIONS=""; INITIAL_GEN=""; GN_STEPS=""; ZN_MAX=""; WALLTIME=""; GPU=""; MAX_ATOMS=""; STACK=""; MIN_EPA=""; SEED=""
 
 shift 2 2>/dev/null || shift $# 2>/dev/null
 while [[ $# -gt 0 ]]; do
@@ -65,6 +71,7 @@ while [[ $# -gt 0 ]]; do
         --max-atoms)   MAX_ATOMS="$2";   shift 2 ;;
         --stack)       STACK="$2";       shift 2 ;;
         --min-epa)     MIN_EPA="$2";     shift 2 ;;
+        --seed)        SEED="$2";        shift 2 ;;
         *)          echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -91,8 +98,9 @@ fi
 for a in $ALGOS; do
     case "$a" in
         tpe|rand|tperank|randrank|nopool|sample) ;;
+        seeded) [[ -n "$SEED" ]] || { echo "Error: --algos seeded needs --seed <pile folder> (see fuse_seed_pile.py)"; exit 1; } ;;
         pso) echo "Error: 'pso' is not supported (gn-boss's PSO mode crashes, giving an empty pool). Use 'nopool' for the equivalent run."; exit 1 ;;
-        *)   echo "Error: unknown algo '$a' (choose from: tpe rand tperank randrank nopool sample)"; exit 1 ;;
+        *)   echo "Error: unknown algo '$a' (choose from: tpe rand tperank randrank nopool sample seeded)"; exit 1 ;;
     esac
 done
 
@@ -187,6 +195,17 @@ if [[ -n "$ZN_MAX" ]]; then
     fi
 fi
 
+# seeded runs: check the pile has this composition before any folder is created
+if [[ " $ALGOS " == *" seeded "* ]]; then
+    canon=$(python3 -c "
+import re; from collections import Counter; from math import gcd; from functools import reduce
+c=Counter()
+for el,n in re.findall(r'([A-Z][a-z]?)(\\d*)','$COMP'): c[el]+=int(n or 1)
+g=reduce(gcd,c.values()); o=['In','Ga','Zn','O']; els=[e for e in o if e in c]+sorted(e for e in c if e not in o)
+print(''.join(f'{e}{c[e]//g if c[e]//g>1 else \"\"}' for e in els))")
+    ls "$SEED/$canon"/*.cif >/dev/null 2>&1 || { echo "Error: the seed pile has no structures for $COMP (looked in $SEED/$canon)"; exit 1; }
+fi
+
 # --- Create parent composition directory if needed ---
 if [[ ! -d "$COMP" ]]; then
     mkdir -p "$COMP"
@@ -270,6 +289,44 @@ for algo in $ALGOS; do
                 sed -i "s/^generate_gn_boss_structures=[A-Za-z]*/generate_gn_boss_structures=False/" "$f"
                 grep -q "^generate_gn_boss_structures=False" "$f" || { echo "Error: could not set generate_gn_boss_structures=False in $f"; exit 1; }
                 echo "  $dir: patched generate_gn_boss_structures=False (no pool)" ;;
+            seeded)
+                tmpl_max=$(sed -n 's/^max_atoms=\([0-9]*\).*/\1/p' "$f")
+                n_seed=$(python3 - "$SEED" "$COMP" "${MAX_ATOMS:-$tmpl_max}" "$COMP/$dir/reference_structures" <<'PYEOF'
+import csv, os, re, shutil, sys
+from collections import Counter
+from math import gcd
+from functools import reduce
+pile, comp, maxat, dest = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+c = Counter()
+for el, n in re.findall(r'([A-Z][a-z]?)(\d*)', comp): c[el] += int(n or 1)
+g = reduce(gcd, c.values()); order = ['In', 'Ga', 'Zn', 'O']
+els = [e for e in order if e in c] + sorted(e for e in c if e not in order)
+canon = ''.join(f"{e}{c[e] // g if c[e] // g > 1 else ''}" for e in els)
+src = os.path.join(pile, canon)
+if not os.path.isdir(src):
+    print(f"ERROR no folder {src}"); sys.exit()
+nat = {}
+idx = os.path.join(pile, 'index.csv')
+if os.path.exists(idx):
+    for r in csv.DictReader(open(idx)):
+        nat[os.path.basename(r['file'])] = int(r['natoms'])
+os.makedirs(dest, exist_ok=True); n = 0
+for f in sorted(os.listdir(src)):
+    if not f.endswith('.cif'): continue
+    if f not in nat:
+        from ase.io import read
+        nat[f] = len(read(os.path.join(src, f)))
+    if nat[f] <= maxat:
+        shutil.copy2(os.path.join(src, f), os.path.join(dest, f)); n += 1
+print(n)
+PYEOF
+)
+                [[ "$n_seed" =~ ^[0-9]+$ && "$n_seed" -gt 0 ]] || { echo "Error: no seed structures copied for $COMP/$dir (${n_seed:-none}; pile $SEED)"; exit 1; }
+                sed -i "s/^generate_gn_boss_structures=[A-Za-z]*/generate_gn_boss_structures=False/; s/^clear_previous_structures=[A-Za-z]*/clear_previous_structures=False/; s/^pull_spp_rank=[A-Za-z]*/pull_spp_rank=True/" "$f"
+                grep -q "^generate_gn_boss_structures=False" "$f" && grep -q "^clear_previous_structures=False" "$f" && grep -q "^pull_spp_rank=True" "$f" \
+                    && grep -q "^read_exisiting_structures *= *True" "$f" && grep -q "^path_to_structures *= *'reference_structures'" "$f" \
+                    || { echo "Error: could not apply seeded settings in $f"; exit 1; }
+                echo "  $dir: seeded with $n_seed structures from $SEED (gn-boss off, keep reference_structures, ranked draw)" ;;
             sample)
                 sed -i "s/^generate_gn_boss_structures=[A-Za-z]*/generate_gn_boss_structures=False/" "$f"
                 sed -i "s/^initial_gen=[0-9]*/initial_gen=300/; s/^iterations=[0-9]*/iterations=300/" "$f"
@@ -303,7 +360,7 @@ for algo in $ALGOS; do
         [[ -n "$MAX_ATOMS" ]]   && set_num "$f" max_atoms "$MAX_ATOMS" && set_num "$f" imax_atoms "$MAX_ATOMS"
         [[ -n "$ITERATIONS" ]]  && set_num "$f" iterations "$ITERATIONS"
         [[ -n "$INITIAL_GEN" ]] && set_num "$f" initial_gen "$INITIAL_GEN"
-        if [[ "$algo" != nopool ]]; then
+        if [[ "$algo" != nopool && "$algo" != seeded ]]; then
             [[ -n "$GN_STEPS" ]] && set_num "$f" gn_max_step "$GN_STEPS"
             if [[ -n "$ZN_MAX" ]]; then
                 sed -i "s/^gn_zn_range=\[[0-9, ]*\]/gn_zn_range=[1,$ZN_MAX]/" "$f"
