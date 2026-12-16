@@ -257,8 +257,12 @@ def main():
     if rows and not a.dry_run:
         summ = os.path.join(a.out_dir, 'fuseall_summary.csv')
         new = not os.path.exists(summ)
+        # a re-run (e.g. after a run was extended) finds the earlier .res files already present;
+        # only add rows for files the summary doesn't list yet, so it never holds duplicates
+        listed = set() if new else {r.get('file') for r in csv.DictReader(open(summ))}
+        rows = [r for r in rows if r['file'] not in listed]
         with open(summ, 'a', newline='') as fh:
-            w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+            w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) if rows else ['file'])
             if new:
                 w.writeheader()
             w.writerows(rows)
