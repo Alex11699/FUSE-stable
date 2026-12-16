@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 # fuse_collect_structs.py
 # Collects global_minimum.cif files using registry for unified naming
-# Usage: python3 fuse_collect_structs.py <registry.csv> [root_dir]
+# Usage: python3 fuse_collect_structs.py <registry.csv> [root_dir] [--skip-status bad_energy,...]
 # Searches from root_dir (default: cwd), uses registry for naming
+# --skip-status: comma-separated registry statuses whose global minima are NOT collected
+#   (default 'bad_energy': runaway/wrong global minima). --skip-status '' collects everything.
 
-import sys, os, shutil, re
+import argparse, sys, os, shutil, re
 from ase.io import read
 from ase.formula import Formula
 
-csv_path = sys.argv[1]
-root_dir = sys.argv[2] if len(sys.argv) > 2 else os.getcwd()
+ap = argparse.ArgumentParser()
+ap.add_argument('registry'); ap.add_argument('root_dir', nargs='?', default=os.getcwd())
+ap.add_argument('--skip-status', default='bad_energy')
+args = ap.parse_args()
+csv_path = args.registry
+root_dir = args.root_dir
+skip_status = {s.strip() for s in args.skip_status.split(',') if s.strip()}
 out_dir  = os.path.join(root_dir, 'collected_structures')
 os.makedirs(out_dir, exist_ok=True)
 
@@ -30,6 +37,7 @@ for dirpath, dirnames, filenames in os.walk(root_dir):
 
 found.sort()
 skipped = []
+excluded = []
 
 for cif in found:
     run_dir = os.path.dirname(os.path.abspath(cif))
@@ -38,6 +46,10 @@ for cif in found:
     if row is None:
         print(f"  WARNING: not in registry, skipping: {cif}")
         skipped.append(cif)
+        continue
+
+    if row.get('status') in skip_status:
+        excluded.append(f"{cif} ({row['status']})")
         continue
 
     stoich = row['stoich']
@@ -60,6 +72,11 @@ for cif in found:
     with open(dest, 'a') as fh:
         fh.write(f'\n# source: {run_dir}\n')
     print(f"  {cif} -> {dest_name}")
+
+if excluded:
+    print(f"\nNot collected, registry status in {sorted(skip_status)}: {len(excluded)}")
+    for s in excluded:
+        print(f"  {s}")
 
 if skipped:
     print(f"\nSkipped {len(skipped)} unregistered directories:")
