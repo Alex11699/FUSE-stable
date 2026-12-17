@@ -16,6 +16,9 @@
 #   Composition folders use FUSE's element order where it applies (In, Ga, Zn, O, then the rest).
 #   Existing CIFs in the pile are never overwritten; re-running adds only new structures.
 #   --dry-run: report what would be filed, per composition, without writing anything.
+#   --exclude-dirs: comma-separated folder names never searched (default: inputs,unconverged,
+#     raw_structures,raw-unique - ML_runner inputs and failed relaxations, generator output).
+#     --exclude-dirs '' searches everything.
 
 import argparse, csv, glob, os, re, sys
 from collections import defaultdict
@@ -50,7 +53,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('sources', nargs='+'); ap.add_argument('--out', required=True)
     ap.add_argument('--pattern', default='*.res'); ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--exclude-dirs', default='inputs,unconverged,raw_structures,raw-unique')
     a = ap.parse_args()
+    excl = {d.strip() for d in a.exclude_dirs.split(',') if d.strip()}
 
     files = []
     for s in a.sources:
@@ -59,8 +64,12 @@ def main():
                 files += glob.glob(os.path.join(p, '**', a.pattern), recursive=True)
             elif os.path.isfile(p):
                 files.append(p)
+    files = sorted(set(os.path.abspath(x) for x in files))
+    n_found = len(files)
+    excluded = [f for f in files if excl & set(os.path.dirname(f).split(os.sep))]
+    files = [f for f in files if f not in set(excluded)]
     best, clashes, no_energy, unreadable = {}, 0, 0, 0
-    for f in sorted(set(os.path.abspath(x) for x in files)):
+    for f in files:
         try:
             at, e = read_res(f)
         except Exception:
@@ -82,7 +91,8 @@ def main():
     for name, (_, e, f, at) in best.items():
         by_comp[comp_name(at)].append((e, name, f, len(at)))
 
-    print(f"{len(files)} files found; {len(best)} distinct structures with energies "
+    print(f"{n_found} files found, {len(excluded)} skipped in excluded folders ({','.join(sorted(excl)) or 'none'})")
+    print(f"{len(files)} files read; {len(best)} distinct structures with energies "
           f"({no_energy} without an energy, {unreadable} unreadable, {clashes} name clashes with different contents)")
     print(f"{len(by_comp)} compositions:")
     for c in sorted(by_comp, key=lambda c: -len(by_comp[c])):
