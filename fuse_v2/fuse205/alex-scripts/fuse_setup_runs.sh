@@ -33,9 +33,11 @@
 #   Good pairs: --algos "tperank nopool" (ranked gn-boss pool vs random start).
 # --iterations / --initial-gen / --gn-steps / --zn-max / --time also work for long runs.
 # --max-atoms N sets max_atoms and imax_atoms (largest cell, overall and in the initial population).
-#   This is FUSE's main cost setting: basin hopping runs in the largest whole number of formula units
-#   that fits (e.g. 6 x 14 = 84 atoms at max_atoms=100), and relaxation cost grows steeply with cell size.
-#   ~60 (3-4 formula units) suits short exploratory runs; 100 allows larger orderings in long runs.
+#   This is FUSE's main cost setting: it caps the cell at the largest whole number of formula units that
+#   fits (e.g. 6 x 14 = 84 atoms at max_atoms=100). Runs move between 1 formula unit and the cap (random
+#   starts pick 1..cap, moves 11/12 double/triple, nothing shrinks a cell), and relaxation cost grows with
+#   cell size. Dec 2026 (fuse_cell_size_check.py, 76 runs at 60): every composition's best Z=1 structure
+#   was within 3 meV/atom of its overall best. ~60 (3-4 formula units) suits short runs.
 # --stack N: don't submit each run as its own job; queue it in ./.fuse_stack_queue, and submit every
 #   full group of N queued runs as ONE GPU job (fuse_submit_stack.sh + fuse_stack_runner.sh), each run
 #   with 8 CPU threads. Groups can mix compositions. After the last setup call, submit the leftovers
