@@ -11,9 +11,15 @@ os.environ['GNBOSS_TEMP']='/home/m/msrbzq/APPS/FUSE-stable/fuse_v2/gnboss_templa
 os.environ['SPP_PATH']='/home/m/msrbzq/APPS/FUSE-stable/fuse_v2/SPP/'
 # MACE model file for ctype/ranking='mace'. Optional: if unset, the first ~/mace_models/*omat*.model is used.
 #os.environ['MACE_MODEL']='/path/to/mace-model.model'
-# Relaxed energies below this (eV/atom) count as failed: a backstop against MACE runaways. Chemistry-dependent,
-# so off by default; for In-Ga-Zn-O (real structures ~ -4 to -6 eV/atom) use -8. fuse_setup_runs.sh --min-epa sets it.
-#os.environ['FUSE_MIN_EPA']='-8'
+# Runaway guards, set for In-Ga-Zn-O with MACE-OMAT ONLY (run_mace.py's own defaults: floor off, distance 1.0 A).
+# Change both for another chemistry or model (e.g. HfO2 is ~ -10 eV/atom; O-H / C-H bonds are ~1.0-1.1 A).
+# Energy floor: relaxed energies below this (eV/atom) count as failed. The most negative real phase here is
+#   beta-Ga2O3 (-5.97); quaternaries -4.5 to -5.8. fuse_setup_runs.sh --min-epa overrides it.
+os.environ['FUSE_MIN_EPA']='-8'
+# Collapse guard: relaxed structures with any pair closer than this (A) count as failed. The shortest possible
+#   bond in this system is O2's 1.21 A (real cation-O >= ~1.8, peroxide O-O ~1.45); 1.1 catches collapses like
+#   the 1.07 A O-O of Dec seeded-s1 without rejecting any real bonding.
+os.environ['FUSE_MIN_DIST']='1.1'
 
 from fuse205.all import *
 
